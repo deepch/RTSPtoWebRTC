@@ -1,3 +1,5 @@
+**English** · [简体中文](issues.zh-CN.md) · [Español](issues.es.md) · [Русский](issues.ru.md) · [Português (Brasil)](issues.pt-BR.md) · [日本語](issues.ja.md) · [Deutsch](issues.de.md)
+
 # Open issues and what this version does about them
 
 Every issue open at the time of the refactoring, read in full, with what

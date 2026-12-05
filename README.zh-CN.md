@@ -1,0 +1,162 @@
+[English](README.md) · **简体中文** · [Español](README.es.md) · [Русский](README.ru.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · [Deutsch](README.de.md)
+
+# RTSPtoWebRTC
+
+通过 WebRTC 在浏览器中观看 RTSP 摄像头。一个小巧的 Go 二进制文件，无需 ffmpeg，
+无需 GStreamer，不做转码：摄像头的 H.264 原样送到浏览器，延迟低于一秒。
+
+> 如需 HLS、MSE、REST API 和更多协议，请参阅
+> [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb)。
+
+![player](doc/demo4.png)
+
+## 快速开始
+
+需要 Go 1.25 或更新版本（官方工具链，不是 gccgo）。
+
+```bash
+git clone https://github.com/deepch/RTSPtoWebRTC
+cd RTSPtoWebRTC
+# put your camera URL into config.json
+go run .
+```
+
+打开 <http://127.0.0.1:8083>。网页界面已嵌入二进制文件，因此构建好的二进制文件
+可以在任意目录下运行：
+
+```bash
+CGO_ENABLED=0 go build -o rtsptowebrtc .
+./rtsptowebrtc -config /etc/rtsptowebrtc.json
+```
+
+Docker：
+
+```bash
+docker build -t rtsptowebrtc .
+docker run --network host -v $PWD/config.json:/app/config.json rtsptowebrtc
+```
+
+WebRTC 媒体通过运行时选定的 UDP 端口传输，因此在 Docker 中请使用
+`--network host`，或者用 `webrtc_port_min`/`webrtc_port_max` 固定端口范围，
+将其发布出去（`-p 50000-50100:50000-50100/udp`），并把宿主机的 IP 填入
+`ice_candidates`。
+
+## 工作原理
+
+```
+camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──WebRTC──▶ browser
+                     one RTSP session        one per browser tab
+                     per stream              (vdk webrtcv3 muxer, pion)
+```
+
+（每个流一个 RTSP 会话；每个浏览器标签页一个 viewer。）
+
+1. 播放页面请求 `GET /stream/codec/{name}`，询问该流有哪些轨道。这会启动按需
+   流并等待其编解码器信息（对于 H.264，等到 SPS 和 PPS 已知）。
+2. 浏览器把 SDP offer 发送到 `POST /stream/receiver/{name}`。服务器返回应答，
+   为该流订阅一个 viewer，并开始把数据包复制到 WebRTC 对端。
+3. 新的 viewer 从下一个关键帧开始播放。落后的 viewer 会丢包并在下一个关键帧
+   处恢复，因此它永远不会显示破损的画面，也不会拖慢其他 viewer。
+4. 浏览器离开后，对端被关闭，viewer 被释放。按需流在 20 秒内没有任何 viewer
+   时断开与摄像头的连接；常开流会无限重连。
+
+代码分为三个包：
+
+| 包 | 职责 |
+|---|---|
+| `internal/config` | `config.json`：解析、默认值、校验 |
+| `internal/stream` | RTSP 会话（vdk `rtspv2`）、重连、向 viewer 分发 |
+| `internal/server` | 页面、信令 API、CORS、数据包 → vdk `webrtcv3` muxer |
+
+`main.go` 把它们连接在一起，并处理命令行参数和关闭流程。
+
+## 配置
+
+```json
+{
+  "server": {
+    "http_port": ":8083",
+    "ice_servers": ["stun:stun.l.google.com:19302"],
+    "ice_username": "",
+    "ice_credential": "",
+    "ice_candidates": [],
+    "webrtc_port_min": 0,
+    "webrtc_port_max": 0,
+    "cross_origin_domains": []
+  },
+  "streams": {
+    "garage": {
+      "url": "rtsp://user:password@192.168.1.10:554/Streaming/Channels/101",
+      "on_demand": true,
+      "disable_audio": false,
+      "debug": false
+    }
+  }
+}
+```
+
+| 键 | 含义 |
+|---|---|
+| `http_port` | 监听地址，`:8083` 或 `127.0.0.1:8083` |
+| `ice_servers` | STUN/TURN URL。服务器会使用它们，**并且**会发送给播放器，因此 TURN 服务器只需在这里设置 |
+| `ice_username`, `ice_credential` | TURN 凭据 |
+| `ice_candidates` | 要通告的公网 IP（Docker bridge、云虚拟机、1:1 NAT） |
+| `webrtc_port_min`, `webrtc_port_max` | 媒体使用的 UDP 端口范围，要么都设置要么都不设置，且 min < max |
+| `cross_origin_domains` | CORS 允许的来源。为空：允许任意来源，但不带凭据 |
+| `url` | RTSP 或 RTSPS URL。密码中的特殊字符需要百分号编码（`@` → `%40`） |
+| `on_demand` | 仅在有人观看时连接摄像头 |
+| `disable_audio` | 不建立音频轨道 |
+| `debug` | 记录 RTSP 对话日志 |
+
+未知的键会在启动时报告。没有配置文件时，服务器使用命令行参数启动：
+`-listen :8083 -udp_min 50000 -udp_max 50100 -ice_server stun:...`。
+`-config path` 用于指定配置文件。
+
+## HTTP API
+
+| 请求 | 应答 |
+|---|---|
+| `GET /` | 重定向到第一个流的播放页面 |
+| `GET /stream/player/{name}` | 播放页面 |
+| `GET /stream/codec/{name}` | `[{"Type":"video"},{"Type":"audio"}]`，每个可播放轨道一项 |
+| `POST /stream/receiver/{name}` 表单 `data` = base64 编码的 SDP offer | base64 编码的 SDP answer |
+| `POST /stream` 表单 `url`, `sdp64` | 对任意 RTSP URL 返回 `{"tracks":["video"],"sdp64":"..."}` |
+
+错误会带状态码和消息返回：404 未知的流，400 无效的 offer，415 没有可播放的
+轨道，502 无法连接摄像头（附带摄像头的错误）。要在自己的页面中嵌入流，请按
+`/stream/codec` 返回的每个轨道添加一个 transceiver，把 offer 发送到
+`/stream/receiver` 并设置应答，就像
+[`web/static/js/app.js`](web/static/js/app.js) 所做的那样。
+
+`POST /stream` 会连接客户端发送的任何 URL。不要把它暴露给不受信任的网络。
+
+## 限制
+
+- **编解码器。** 视频：H.264。音频：PCMA（G.711 A-law）、PCMU（G.711 µ-law）、
+  Opus。H.265、AAC、MP3、MJPEG 需要转码，会被跳过；没有可播放轨道的流返回
+  415。请把摄像头切换到 H.264 和 G.711，或在前面加一个转码器（mediamtx + ffmpeg）。
+- **H.264 profile。** 浏览器只解码 4:2:0；编码时不要使用 B 帧
+  （ffmpeg 中使用 `-profile:v baseline -bf 0 -pix_fmt yuv420p`）。
+- **仅支持基于 TCP 的 RTSP。** 只提供 UDP 的服务器会返回
+  `461 Unsupported Transport`。
+- **网络。** WebRTC 需要浏览器与服务器之间有 UDP 通路。在互联网上、NAT 之后
+  或 Docker 中，你需要 STUN，通常还需要 TURN，或者使用 `ice_candidates` 并开放
+  端口范围。
+
+[doc/issues.zh-CN.md](doc/issues.zh-CN.md) 列出了所有未关闭的 GitHub issue，
+以及此版本对它们的处理，包括 [vdk](https://github.com/deepch/vdk) 中缺少的功能。
+
+## 开发
+
+```bash
+go test -race -short ./...   # unit tests
+go test ./...                # plus the WebRTC end-to-end test
+```
+
+端到端测试使用真实的 pion WebRTC 客户端访问服务器；它不在 `-race` 下运行，
+因为 vdk muxer 本身存在数据竞争。
+
+## 许可证
+
+MIT。作者：[deepch](https://github.com/deepch)（流媒体），
+[vdalex25](https://github.com/vdalex25)（网页）。

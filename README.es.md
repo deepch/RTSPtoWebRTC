@@ -1,0 +1,172 @@
+[English](README.md) · [简体中文](README.zh-CN.md) · **Español** · [Русский](README.ru.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · [Deutsch](README.de.md)
+
+# RTSPtoWebRTC
+
+Mira cámaras RTSP en el navegador mediante WebRTC. Un único binario de Go
+pequeño, sin ffmpeg, sin GStreamer y sin transcodificación: el H.264 de la
+cámara llega al navegador tal cual, con una latencia inferior a un segundo.
+
+> Para HLS, MSE, una API REST y más protocolos, consulta
+> [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb).
+
+![player](doc/demo4.png)
+
+## Inicio rápido
+
+Requiere Go 1.25 o posterior (la toolchain oficial, no gccgo).
+
+```bash
+git clone https://github.com/deepch/RTSPtoWebRTC
+cd RTSPtoWebRTC
+# put your camera URL into config.json
+go run .
+```
+
+Abre <http://127.0.0.1:8083>. La interfaz web va incrustada en el binario,
+así que un binario compilado funciona desde cualquier directorio:
+
+```bash
+CGO_ENABLED=0 go build -o rtsptowebrtc .
+./rtsptowebrtc -config /etc/rtsptowebrtc.json
+```
+
+Docker:
+
+```bash
+docker build -t rtsptowebrtc .
+docker run --network host -v $PWD/config.json:/app/config.json rtsptowebrtc
+```
+
+Los medios WebRTC viajan por puertos UDP elegidos en tiempo de ejecución, así
+que con Docker usa `--network host`, o fija el rango con
+`webrtc_port_min`/`webrtc_port_max`, publícalo
+(`-p 50000-50100:50000-50100/udp`) y pon la IP del host en `ice_candidates`.
+
+## Cómo funciona
+
+```
+camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──WebRTC──▶ browser
+                     one RTSP session        one per browser tab
+                     per stream              (vdk webrtcv3 muxer, pion)
+```
+
+(Una sesión RTSP por stream; un viewer por pestaña del navegador.)
+
+1. La página del reproductor pide `GET /stream/codec/{name}` para saber qué
+   pistas tiene el stream. Esto arranca un stream bajo demanda y espera a sus
+   códecs (para H.264, hasta que se conocen SPS y PPS).
+2. El navegador envía su oferta SDP a `POST /stream/receiver/{name}`. El
+   servidor responde, suscribe un viewer al stream y empieza a copiar paquetes
+   al peer WebRTC.
+3. Un viewer nuevo empieza en el siguiente fotograma clave. Un viewer que se
+   queda atrás pierde paquetes y se reanuda en el siguiente fotograma clave,
+   de modo que nunca muestra una imagen rota ni ralentiza a los demás viewers.
+4. Cuando el navegador se va, el peer se cierra y el viewer se libera. Un
+   stream bajo demanda se desconecta de la cámara tras 20 s sin viewers; un
+   stream siempre activo se reconecta indefinidamente.
+
+El código tiene tres paquetes:
+
+| Paquete | Función |
+|---|---|
+| `internal/config` | `config.json`: análisis, valores por defecto, validación |
+| `internal/stream` | sesiones RTSP (vdk `rtspv2`), reconexiones, reparto a los viewers |
+| `internal/server` | páginas, API de señalización, CORS, paquetes → muxer vdk `webrtcv3` |
+
+`main.go` los conecta y gestiona los flags y el apagado.
+
+## Configuración
+
+```json
+{
+  "server": {
+    "http_port": ":8083",
+    "ice_servers": ["stun:stun.l.google.com:19302"],
+    "ice_username": "",
+    "ice_credential": "",
+    "ice_candidates": [],
+    "webrtc_port_min": 0,
+    "webrtc_port_max": 0,
+    "cross_origin_domains": []
+  },
+  "streams": {
+    "garage": {
+      "url": "rtsp://user:password@192.168.1.10:554/Streaming/Channels/101",
+      "on_demand": true,
+      "disable_audio": false,
+      "debug": false
+    }
+  }
+}
+```
+
+| Clave | Significado |
+|---|---|
+| `http_port` | dirección de escucha, `:8083` o `127.0.0.1:8083` |
+| `ice_servers` | URLs STUN/TURN. Las usa el servidor **y** se envían al reproductor, así que un servidor TURN solo hay que configurarlo aquí |
+| `ice_username`, `ice_credential` | credenciales TURN |
+| `ice_candidates` | IPs públicas que anunciar (bridge de Docker, VM en la nube, NAT 1:1) |
+| `webrtc_port_min`, `webrtc_port_max` | rango de puertos UDP para los medios; ambos o ninguno, min < max |
+| `cross_origin_domains` | orígenes permitidos por CORS. Vacío: cualquier origen, sin credenciales |
+| `url` | URL RTSP o RTSPS. Codifica con porcentaje los caracteres especiales de la contraseña (`@` → `%40`) |
+| `on_demand` | conectar con la cámara solo mientras alguien mira |
+| `disable_audio` | no configurar la pista de audio |
+| `debug` | registrar el diálogo RTSP |
+
+Las claves desconocidas se notifican al arrancar. Sin archivo de configuración
+el servidor arranca con flags: `-listen :8083 -udp_min 50000 -udp_max 50100
+-ice_server stun:...`. `-config path` selecciona el archivo.
+
+## API HTTP
+
+| Petición | Respuesta |
+|---|---|
+| `GET /` | redirige al reproductor del primer stream |
+| `GET /stream/player/{name}` | página del reproductor |
+| `GET /stream/codec/{name}` | `[{"Type":"video"},{"Type":"audio"}]`, una entrada por pista reproducible |
+| `POST /stream/receiver/{name}` formulario `data` = oferta SDP en base64 | respuesta SDP en base64 |
+| `POST /stream` formulario `url`, `sdp64` | `{"tracks":["video"],"sdp64":"..."}` para cualquier URL RTSP |
+
+Los errores vuelven con un código de estado y un mensaje: 404 stream
+desconocido, 400 oferta incorrecta, 415 ninguna pista reproducible, 502 cámara
+inalcanzable (con el error de la cámara). Para incrustar un stream en tu propia
+página, añade un transceiver por cada pista de `/stream/codec`, envía la oferta
+a `/stream/receiver` y establece la respuesta, como hace
+[`web/static/js/app.js`](web/static/js/app.js).
+
+`POST /stream` se conecta a cualquier URL que envíe el cliente. No lo expongas
+a redes no confiables.
+
+## Limitaciones
+
+- **Códecs.** Vídeo: H.264. Audio: PCMA (G.711 ley A), PCMU (G.711 ley µ),
+  Opus. H.265, AAC, MP3 y MJPEG necesitan transcodificación y se omiten; un
+  stream sin pista reproducible responde 415. Cambia la cámara a H.264 y
+  G.711, o pon un transcodificador (mediamtx + ffmpeg) delante.
+- **Perfil H.264.** Los navegadores solo decodifican 4:2:0; codifica sin
+  B-frames (`-profile:v baseline -bf 0 -pix_fmt yuv420p` en ffmpeg).
+- **RTSP solo sobre TCP.** Los servidores que solo ofrecen UDP responden
+  `461 Unsupported Transport`.
+- **Red.** WebRTC necesita una ruta UDP entre el navegador y el servidor. A
+  través de Internet, detrás de NAT o en Docker necesitas STUN, a menudo TURN,
+  o `ice_candidates` con un rango de puertos abierto.
+
+[doc/issues.es.md](doc/issues.es.md) enumera todas las issues abiertas de
+GitHub y lo que esta versión hace con cada una, incluido lo que falta en
+[vdk](https://github.com/deepch/vdk).
+
+## Desarrollo
+
+```bash
+go test -race -short ./...   # unit tests
+go test ./...                # plus the WebRTC end-to-end test
+```
+
+La prueba de extremo a extremo ejecuta un cliente WebRTC real de pion contra
+el servidor; está excluida de `-race` porque el muxer de vdk tiene sus propias
+condiciones de carrera.
+
+## Licencia
+
+MIT. Autores: [deepch](https://github.com/deepch) (streaming),
+[vdalex25](https://github.com/vdalex25) (web).
