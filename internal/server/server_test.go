@@ -318,7 +318,9 @@ func TestReceiverEndpoint(t *testing.T) {
 }
 
 func TestReceiverRejectsBadOffer(t *testing.T) {
-	e := newEnv(t, Options{NewMuxer: func(webrtc.Options) Muxer { return &muxer{header: errors.New("SetRemoteDescription called with no ice-ufrag")} }},
+	e := newEnv(t, Options{NewMuxer: func(webrtc.Options) Muxer {
+		return &muxer{header: errors.New("SetRemoteDescription called with no ice-ufrag")}
+	}},
 		map[string]*source{"rtsp://cam": newSource(h264(t))}, map[string]stream.Config{"cam": {URL: "rtsp://cam"}})
 	s, _ := e.hub.Get("cam")
 	w := e.do("POST", "/stream/receiver/cam", url.Values{"data": {"bad"}})
