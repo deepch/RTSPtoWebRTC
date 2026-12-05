@@ -1,0 +1,33 @@
+name: Go
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Format
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests with the race detector
+        run: go test -race -short ./...
+      - name: WebRTC end-to-end test
+        run: go test -run EndToEnd -count=1 ./internal/server/
+      - name: Cross-compile
+        run: |
+          for target in linux/amd64 linux/arm64 linux/arm windows/amd64 windows/386 darwin/arm64; do
+            CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -o /dev/null . || exit 1
+          done
+      - name: Docker image builds
+        run: docker build -t rtsptowebrtc .
