@@ -1,14 +1,14 @@
-FROM golang:1.18
+FROM golang:1.27 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /rtsptowebrtc .
 
-WORKDIR /go/src/app
-COPY .  .
-
-RUN go get -d -v ./...
-RUN go install -v ./...
-
+FROM gcr.io/distroless/static-debian12
+WORKDIR /app
+COPY --from=build /rtsptowebrtc /app/rtsptowebrtc
+COPY config.json /app/config.json
 EXPOSE 8083
-
-ENV GO111MODULE=on
-ENV GIN_MODE=release
-
-CMD go run *.go
+ENTRYPOINT ["/app/rtsptowebrtc"]
+CMD ["-config", "/app/config.json"]

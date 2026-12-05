@@ -1,69 +1,60 @@
-let stream = new MediaStream();
-let suuid = $('#suuid').val();
+// RTSPtoWebRTC player: asks the server which tracks the stream has, sends a
+// WebRTC offer and plays the answer. Reconnects when the connection drops.
+(() => {
+  const video = document.getElementById('video');
+  const logBox = document.getElementById('log');
+  const base = '/stream/';
+  const name = encodeURIComponent(window.STREAM);
+  let pc = null;
+  let retry = null;
 
-let config = {
-  iceServers: [{
-    urls: ["stun:stun.l.google.com:19302"]
-  }]
-};
+  const log = (msg) => {
+    logBox.textContent += new Date().toLocaleTimeString() + ' ' + msg + '\n';
+  };
 
-const pc = new RTCPeerConnection(config);
-pc.onnegotiationneeded = handleNegotiationNeededEvent;
+  const reconnect = (why) => {
+    if (retry) return;
+    log(why + ', reconnecting in 3s');
+    retry = setTimeout(() => { retry = null; start(); }, 3000);
+  };
 
-let log = msg => {
-  document.getElementById('div').innerHTML += msg + '<br>'
-}
-
-pc.ontrack = function(event) {
-  stream.addTrack(event.track);
-  videoElem.srcObject = stream;
-  log(event.streams.length + ' track is delivered')
-}
-
-pc.oniceconnectionstatechange = e => log(pc.iceConnectionState)
-
-async function handleNegotiationNeededEvent() {
-  let offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  getRemoteSdp();
-}
-
-$(document).ready(function() {
-  $('#' + suuid).addClass('active');
-  getCodecInfo();
-});
-
-
-function getCodecInfo() {
-  $.get("../codec/" + suuid, function(data) {
+  async function start() {
+    if (pc) pc.close();
+    const conn = new RTCPeerConnection({ iceServers: window.ICE_SERVERS || [] });
+    pc = conn;
+    const media = new MediaStream();
+    video.srcObject = media;
+    conn.ontrack = (e) => { media.addTrack(e.track); log(e.track.kind + ' track'); };
+    conn.oniceconnectionstatechange = () => {
+      if (conn !== pc) return;
+      log(conn.iceConnectionState);
+      if (conn.iceConnectionState === 'failed' || conn.iceConnectionState === 'disconnected') {
+        reconnect('connection ' + conn.iceConnectionState);
+      }
+    };
     try {
-      data = JSON.parse(data);
-    } catch (e) {
-      console.log(e);
-    } finally {
-      $.each(data,function(index,value){
-        pc.addTransceiver(value.Type, {
-          'direction': 'sendrecv'
-        })
-      })
-    }
-  });
-}
+      const res = await fetch(base + 'codec/' + name);
+      if (!res.ok) throw new Error(await res.text());
+      const tracks = await res.json();
+      for (const t of tracks) conn.addTransceiver(t.Type, { direction: 'sendrecv' });
 
-let sendChannel = null;
-
-function getRemoteSdp() {
-  $.post("../receiver/"+ suuid, {
-    suuid: suuid,
-    data: btoa(pc.localDescription.sdp)
-  }, function(data) {
-    try {
-      pc.setRemoteDescription(new RTCSessionDescription({
-        type: 'answer',
-        sdp: atob(data)
-      }))
-    } catch (e) {
-      console.warn(e);
+      const offer = await conn.createOffer();
+      await conn.setLocalDescription(offer);
+      const answer = await fetch(base + 'receiver/' + name, {
+        method: 'POST',
+        body: new URLSearchParams({ suuid: window.STREAM, data: btoa(conn.localDescription.sdp) }),
+      });
+      const body = await answer.text();
+      if (!answer.ok) throw new Error(body);
+      await conn.setRemoteDescription({ type: 'answer', sdp: atob(body) });
+    } catch (err) {
+      reconnect('error: ' + err.message.trim());
     }
+  }
+
+  // Browsers pause background tabs; resume when the tab is visible again.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && pc && ['failed', 'disconnected', 'closed'].includes(pc.iceConnectionState)) start();
   });
-}
+  start();
+})();
