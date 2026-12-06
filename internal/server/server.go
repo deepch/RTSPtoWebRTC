@@ -6,16 +6,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/deepch/vdk/av"
-	webrtc "github.com/deepch/vdk/format/webrtcv3"
+	webrtc "github.com/deepch/vdk/format/webrtcv4"
+	"github.com/pion/ice/v4"
+	pion "github.com/pion/webrtc/v4"
 
 	"github.com/deepch/RTSPtoWebRTC/internal/stream"
 )
@@ -28,22 +34,31 @@ type Options struct {
 	ICECandidates []string
 	PortMin       uint16
 	PortMax       uint16
+	// ICEUDPMux and ICETCPMux, when set, carry every peer on one shared
+	// port (config webrtc_port).
+	ICEUDPMux ice.UDPMux
+	ICETCPMux ice.TCPMux
 	// CORSOrigins are the allowed origins. Empty allows any origin without
 	// credentials.
 	CORSOrigins []string
 	// Web holds templates/ and static/. Nil serves the API only.
 	Web fs.FS
-	// NoPacketTimeout closes a viewer that got nothing for this long.
-	// Default 10s.
+	// NoPacketTimeout closes a viewer that got nothing for this long, e.g.
+	// while the camera cannot be reached. Default 30s.
 	NoPacketTimeout time.Duration
-	// NewMuxer creates the WebRTC peer. Default is the vdk webrtcv3 muxer.
+	// NewMuxer creates the WebRTC peer. Default is the vdk webrtcv4 muxer.
 	NewMuxer func(webrtc.Options) Muxer
 }
 
-// Muxer is the part of the vdk webrtcv3 muxer the server uses.
+// Muxer is the part of the vdk webrtcv4 muxer the server uses.
 type Muxer interface {
 	WriteHeader(codecs []av.CodecData, sdp64 string) (string, error)
 	WritePacket(av.Packet) error
+	// UpdateCodec takes new SPS/PPS after the camera changed them.
+	UpdateCodec(idx int8, c av.CodecData) error
+	// Connected fires once media can flow; Done once the peer is gone.
+	Connected() <-chan struct{}
+	Done() <-chan struct{}
 	Close() error
 }
 
@@ -54,17 +69,23 @@ type Server struct {
 	opts Options
 	tmpl *template.Template
 	mux  *http.ServeMux
+
+	mu    sync.Mutex
+	peers map[*stream.Stream]int // peers per stream, for max_viewers
 }
+
+// ErrTooManyViewers is returned when a stream has max_viewers peers.
+var ErrTooManyViewers = errors.New("stream has the maximum number of viewers")
 
 // New builds the handler. Viewer sessions end when ctx is cancelled.
 func New(ctx context.Context, hub *stream.Hub, opts Options) (*Server, error) {
 	if opts.NoPacketTimeout <= 0 {
-		opts.NoPacketTimeout = 10 * time.Second
+		opts.NoPacketTimeout = 30 * time.Second
 	}
 	if opts.NewMuxer == nil {
 		opts.NewMuxer = func(o webrtc.Options) Muxer { return webrtc.NewMuxer(o) }
 	}
-	s := &Server{ctx: ctx, hub: hub, opts: opts, mux: http.NewServeMux()}
+	s := &Server{ctx: ctx, hub: hub, opts: opts, mux: http.NewServeMux(), peers: map[*stream.Stream]int{}}
 
 	s.mux.HandleFunc("GET /stream/codec/{uuid}", s.codecs)
 	s.mux.HandleFunc("POST /stream/receiver/{uuid}", s.receiver)
@@ -81,6 +102,7 @@ func New(ctx context.Context, hub *stream.Hub, opts Options) (*Server, error) {
 		s.tmpl = tmpl
 		s.mux.HandleFunc("GET /{$}", s.index)
 		s.mux.HandleFunc("GET /stream/player/{uuid}", s.player)
+		s.mux.HandleFunc("GET /grid", s.grid)
 		s.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	}
 	return s, nil
@@ -109,12 +131,46 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	names := s.hub.Names()
 	w.Header().Set("Cache-Control", "no-store")
-	if len(names) > 0 {
+	u := r.URL.Query().Get("url")
+	if len(names) > 0 && u == "" {
 		// 302, not 301: browsers cache 301 forever and the list may change.
 		http.Redirect(w, r, "/stream/player/"+url.PathEscape(names[0]), http.StatusFound)
 		return
 	}
-	s.render(w, "index.tmpl", nil)
+	// With ?url= the page plays that RTSP URL through POST /stream.
+	s.render(w, "index.tmpl", s.page("", u, names))
+}
+
+func (s *Server) player(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("uuid")
+	st, ok := s.hub.Get(name)
+	if !ok {
+		http.Error(w, stream.ErrNotFound.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	data := s.page(name, "", s.hub.Names())
+	data["OnDemand"] = st.OnDemand()
+	// ?embed=1 is the bare player for an iframe: the grid page and other
+	// sites (issues #113, #164).
+	data["Embed"] = r.URL.Query().Has("embed")
+	s.render(w, "player.tmpl", data)
+}
+
+// grid shows every stream, or those in ?streams=a,b, on one page.
+func (s *Server) grid(w http.ResponseWriter, r *http.Request) {
+	names := s.hub.Names()
+	if want := r.URL.Query().Get("streams"); want != "" {
+		var picked []string
+		for _, n := range strings.Split(want, ",") {
+			if _, ok := s.hub.Get(n); ok {
+				picked = append(picked, n)
+			}
+		}
+		names = picked
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	s.render(w, "grid.tmpl", map[string]any{"Streams": names})
 }
 
 type iceServer struct {
@@ -123,24 +179,20 @@ type iceServer struct {
 	Credential string   `json:"credential,omitempty"`
 }
 
-func (s *Server) player(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("uuid")
-	if _, ok := s.hub.Get(name); !ok {
-		http.Error(w, stream.ErrNotFound.Error(), http.StatusNotFound)
-		return
-	}
+// page is the data of the player page: a configured stream or an RTSP URL.
+func (s *Server) page(name, rtspURL string, names []string) map[string]any {
 	// The browser uses the same ICE servers as the server, so TURN works
 	// from config.json alone (issues #77, #109, #182).
 	ice := []iceServer{}
 	if len(s.opts.ICEServers) > 0 {
 		ice = append(ice, iceServer{URLs: s.opts.ICEServers, Username: s.opts.ICEUsername, Credential: s.opts.ICECredential})
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, "player.tmpl", map[string]any{
+	return map[string]any{
 		"Stream":     name,
-		"Streams":    s.hub.Names(),
+		"URL":        rtspURL,
+		"Streams":    names,
 		"ICEServers": ice,
-	})
+	}
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, data any) {
@@ -232,6 +284,9 @@ func (s *Server) connect(ctx context.Context, st *stream.Stream, offer64 string)
 	if len(tracks) == 0 {
 		return "", nil, ErrNoTracks
 	}
+	if !s.acquire(st) {
+		return "", nil, ErrTooManyViewers
+	}
 	m := s.opts.NewMuxer(webrtc.Options{
 		ICEServers:    s.opts.ICEServers,
 		ICEUsername:   s.opts.ICEUsername,
@@ -239,21 +294,91 @@ func (s *Server) connect(ctx context.Context, st *stream.Stream, offer64 string)
 		ICECandidates: s.opts.ICECandidates,
 		PortMin:       s.opts.PortMin,
 		PortMax:       s.opts.PortMax,
+		Configure:     s.configureICE,
 	})
-	// The viewer subscribes before the answer is sent so the first key
-	// frame after connection is not missed.
-	v := st.Subscribe()
 	answer, err := m.WriteHeader(codecs, offer64)
 	if err != nil {
-		v.Close()
 		m.Close()
+		s.release(st)
 		return "", nil, errors.Join(errBadOffer, err)
 	}
 	go func() {
-		err := Forward(s.ctx, m, v, codecs, s.opts.NoPacketTimeout)
-		log.Printf("stream %q: viewer left: %v", st.Name(), err)
+		defer s.release(st)
+		s.serve(st, m, codecs)
 	}()
 	return answer, tracks, nil
+}
+
+// ListenICE opens the single WebRTC port (config webrtc_port): UDP on every
+// interface, and TCP for ICE-TCP, so a browser can connect where UDP is
+// blocked. Close both when done.
+func ListenICE(port int) (ice.UDPMux, ice.TCPMux, error) {
+	udp, err := ice.NewMultiUDPMuxFromPort(port)
+	if err != nil {
+		return nil, nil, fmt.Errorf("webrtc_port %d/udp: %w", port, err)
+	}
+	ln, err := net.ListenTCP("tcp", &net.TCPAddr{Port: port})
+	if err != nil {
+		udp.Close()
+		return nil, nil, fmt.Errorf("webrtc_port %d/tcp: %w", port, err)
+	}
+	return udp, pion.NewICETCPMux(nil, ln, 32), nil
+}
+
+// configureICE puts the peer on the shared port, if there is one.
+func (s *Server) configureICE(se *pion.SettingEngine) {
+	if s.opts.ICEUDPMux == nil && s.opts.ICETCPMux == nil {
+		return
+	}
+	var nets []pion.NetworkType
+	if s.opts.ICEUDPMux != nil {
+		se.SetICEUDPMux(s.opts.ICEUDPMux)
+		nets = append(nets, pion.NetworkTypeUDP4, pion.NetworkTypeUDP6)
+	}
+	if s.opts.ICETCPMux != nil {
+		se.SetICETCPMux(s.opts.ICETCPMux)
+		nets = append(nets, pion.NetworkTypeTCP4, pion.NetworkTypeTCP6)
+	}
+	se.SetNetworkTypes(nets)
+}
+
+// acquire counts a peer against the stream's max_viewers. Peers count
+// from the offer on, so a burst of offers cannot overshoot the limit.
+func (s *Server) acquire(st *stream.Stream) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit := st.MaxViewers(); limit > 0 && s.peers[st] >= limit {
+		return false
+	}
+	s.peers[st]++
+	return true
+}
+
+func (s *Server) release(st *stream.Stream) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.peers[st]--; s.peers[st] <= 0 {
+		delete(s.peers, st)
+	}
+}
+
+// serve feeds one peer. It subscribes only once the peer is connected:
+// packets sent earlier would be dropped, and an always-on stream's cached
+// GOP then starts the picture at once.
+func (s *Server) serve(st *stream.Stream, m Muxer, codecs []av.CodecData) {
+	select {
+	case <-m.Connected():
+	case <-m.Done():
+		m.Close()
+		log.Printf("stream %q: peer did not connect", st.Name())
+		return
+	case <-s.ctx.Done():
+		m.Close()
+		return
+	}
+	v := st.Subscribe()
+	err := Forward(s.ctx, m, v, codecs, s.opts.NoPacketTimeout)
+	log.Printf("stream %q: viewer left: %v", st.Name(), err)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -276,6 +401,8 @@ func statusOf(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, ErrNoTracks):
 		return http.StatusUnsupportedMediaType
+	case errors.Is(err, ErrTooManyViewers):
+		return http.StatusTooManyRequests
 	case errors.Is(err, stream.ErrNotReady):
 		return http.StatusBadGateway
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

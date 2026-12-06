@@ -57,10 +57,22 @@ func TestParseErrors(t *testing.T) {
 		"one port":       `{"server": {"webrtc_port_min": 50000}}`,
 		"reversed ports": `{"server": {"webrtc_port_min": 50010, "webrtc_port_max": 50000}}`,
 		"equal ports":    `{"server": {"webrtc_port_min": 50000, "webrtc_port_max": 50000}}`,
+		"port and range": `{"server": {"webrtc_port": 8443, "webrtc_port_min": 50000, "webrtc_port_max": 50100}}`,
+		"max_viewers":    `{"streams": {"cam": {"url": "rtsp://x", "max_viewers": -1}}}`,
 	} {
 		if _, _, err := Parse([]byte(data)); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+func TestSinglePortAndViewerLimit(t *testing.T) {
+	cfg, warnings, err := Parse([]byte(`{"server": {"webrtc_port": 8443}, "streams": {"cam": {"url": "rtsp://x", "max_viewers": 2}}}`))
+	if err != nil || len(warnings) != 0 {
+		t.Fatalf("Parse: %v %v", err, warnings)
+	}
+	if cfg.Server.WebRTCPort != 8443 || cfg.Streams["cam"].MaxViewers != 2 {
+		t.Fatalf("config = %+v", cfg)
 	}
 }
 

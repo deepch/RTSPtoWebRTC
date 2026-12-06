@@ -19,7 +19,7 @@ import (
 	"github.com/deepch/vdk/codec/aacparser"
 	"github.com/deepch/vdk/codec/h264parser"
 	"github.com/deepch/vdk/codec/h265parser"
-	webrtc "github.com/deepch/vdk/format/webrtcv3"
+	webrtc "github.com/deepch/vdk/format/webrtcv4"
 
 	"github.com/deepch/RTSPtoWebRTC/internal/stream"
 )
@@ -62,14 +62,35 @@ func (s *source) Packets() <-chan *av.Packet { return s.packets }
 func (s *source) Signals() <-chan int        { return s.signals }
 func (s *source) Close()                     {}
 
-// muxer is a fake Muxer.
+// muxer is a fake Muxer. It is connected at once.
 type muxer struct {
 	mu      sync.Mutex
 	opts    webrtc.Options
 	header  error
 	write   error
 	packets []av.Packet
+	updates []av.CodecData
 	closed  bool
+
+	once      sync.Once
+	connected chan struct{}
+	done      chan struct{}
+}
+
+func (m *muxer) init() {
+	m.once.Do(func() {
+		m.connected = make(chan struct{})
+		close(m.connected)
+		m.done = make(chan struct{})
+	})
+}
+func (m *muxer) Connected() <-chan struct{} { m.init(); return m.connected }
+func (m *muxer) Done() <-chan struct{}      { m.init(); return m.done }
+func (m *muxer) UpdateCodec(idx int8, c av.CodecData) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.updates = append(m.updates, c)
+	return nil
 }
 
 func (m *muxer) WriteHeader(codecs []av.CodecData, sdp64 string) (string, error) {
@@ -85,9 +106,13 @@ func (m *muxer) WritePacket(p av.Packet) error {
 	return m.write
 }
 func (m *muxer) Close() error {
+	m.init()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.closed = true
+	if !m.closed {
+		m.closed = true
+		close(m.done)
+	}
 	return nil
 }
 func (m *muxer) state() (int, bool) {
@@ -172,17 +197,18 @@ func eventually(t *testing.T, what string, cond func() bool) {
 }
 
 func TestTracks(t *testing.T) {
-	h265 := h265parser.CodecData{}
+	h265 := h265parser.CodecData{} // Tracks looks at the type only
 	cases := []struct {
 		name   string
 		codecs []av.CodecData
 		want   string
 	}{
 		{"h264 + aac", []av.CodecData{h264(t), aac(t)}, "video"},
-		{"h265 + pcma", []av.CodecData{h265, codec.NewPCMAlawCodecData()}, "audio"},
+		{"h265 + pcma", []av.CodecData{h265, codec.NewPCMAlawCodecData()}, "video,audio"},
+		{"aac only", []av.CodecData{aac(t)}, ""},
 		{"h264 + pcmu", []av.CodecData{h264(t), codec.NewPCMMulawCodecData()}, "video,audio"},
 		{"opus", []av.CodecData{codec.NewOpusCodecData(48000, av.CH_STEREO)}, "audio"},
-		{"h265 only", []av.CodecData{h265}, ""},
+		{"h265 only", []av.CodecData{h265}, "video"},
 		{"nil", []av.CodecData{nil}, ""},
 	}
 	for _, c := range cases {
@@ -230,11 +256,11 @@ func TestForwardSkipsUnsupportedTracks(t *testing.T) {
 
 func TestForwardStopsOnMuxerError(t *testing.T) {
 	// A closed peer must release the viewer at once (issues #91, #130).
-	m := &muxer{write: webrtc.ErrorClientOffline}
+	m := &muxer{write: webrtc.ErrClosed}
 	v := newViewer()
 	v.ch <- av.Packet{Idx: 0, Data: []byte{1}}
 	err := Forward(context.Background(), m, v, []av.CodecData{h264(t)}, time.Minute)
-	if !errors.Is(err, webrtc.ErrorClientOffline) {
+	if !errors.Is(err, webrtc.ErrClosed) {
 		t.Fatalf("err = %v", err)
 	}
 	<-v.closed
@@ -255,10 +281,10 @@ func TestForwardStopsOnShutdown(t *testing.T) {
 
 func TestCodecEndpoint(t *testing.T) {
 	e := newEnv(t, Options{},
-		map[string]*source{"rtsp://cam": newSource(h264(t), aac(t)), "rtsp://hevc": newSource(h265parser.CodecData{})},
+		map[string]*source{"rtsp://cam": newSource(h264(t), aac(t)), "rtsp://aac": newSource(aac(t))},
 		map[string]stream.Config{
 			"cam":  {URL: "rtsp://cam"},
-			"hevc": {URL: "rtsp://hevc"},
+			"aac":  {URL: "rtsp://aac"},
 			"down": {URL: "rtsp://down"},
 		})
 
@@ -272,8 +298,8 @@ func TestCodecEndpoint(t *testing.T) {
 	if w := e.do("GET", "/stream/codec/nope", nil); w.Code != 404 {
 		t.Fatalf("unknown stream: %d", w.Code)
 	}
-	if w := e.do("GET", "/stream/codec/hevc", nil); w.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("H.265 stream: %d %s", w.Code, w.Body)
+	if w := e.do("GET", "/stream/codec/aac", nil); w.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("AAC-only stream: %d %s", w.Code, w.Body)
 	}
 	w = e.do("GET", "/stream/codec/down", nil)
 	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "connection refused") {
@@ -311,10 +337,45 @@ func TestReceiverEndpoint(t *testing.T) {
 
 	// The browser goes away: the muxer reports it, the viewer is released.
 	m.mu.Lock()
-	m.write = webrtc.ErrorClientOffline
+	m.write = webrtc.ErrClosed
 	m.mu.Unlock()
 	src.packets <- &av.Packet{Idx: 0, Data: []byte{2}}
 	eventually(t, "viewer release", func() bool { return s.Viewers() == 0 })
+}
+
+// max_viewers refuses the extra browser with 429 and frees the slot when a
+// viewer leaves (issue #123).
+func TestMaxViewers(t *testing.T) {
+	src := newSource(h264(t))
+	e := newEnv(t, Options{}, map[string]*source{"rtsp://cam": src},
+		map[string]stream.Config{"cam": {URL: "rtsp://cam", MaxViewers: 2}, "free": {URL: "rtsp://cam"}})
+	offer := url.Values{"data": {"b2ZmZXI="}}
+	var ms []*muxer
+	for i := 0; i < 2; i++ {
+		if w := e.do("POST", "/stream/receiver/cam", offer); w.Code != 200 {
+			t.Fatalf("viewer %d: %d %s", i, w.Code, w.Body)
+		}
+		ms = append(ms, <-e.muxers)
+	}
+	w := e.do("POST", "/stream/receiver/cam", offer)
+	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "maximum number of viewers") {
+		t.Fatalf("third viewer: %d %s", w.Code, w.Body)
+	}
+	// Other streams are not limited.
+	for i := 0; i < 3; i++ {
+		if w := e.do("POST", "/stream/receiver/free", offer); w.Code != 200 {
+			t.Fatalf("unlimited stream: %d", w.Code)
+		}
+		<-e.muxers
+	}
+	ms[0].Close() // a viewer that leaves gives its slot back
+	eventually(t, "slot to be freed", func() bool {
+		w := e.do("POST", "/stream/receiver/cam", offer)
+		if w.Code == 200 {
+			<-e.muxers
+		}
+		return w.Code == 200
+	})
 }
 
 func TestReceiverRejectsBadOffer(t *testing.T) {
@@ -443,8 +504,31 @@ func TestPages(t *testing.T) {
 	if w := e.do("GET", "/static/js/app.js", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "RTCPeerConnection") {
 		t.Fatalf("static: %d", w.Code)
 	}
+	// ?url= renders the player for that RTSP URL instead of redirecting.
+	w = e.do("GET", "/?url="+url.QueryEscape("rtsp://cam/<x>"), nil)
+	if body := w.Body.String(); w.Code != 200 || !strings.Contains(body, `window.RTSP_URL = "rtsp://cam/\u003cx\u003e"`) || !strings.Contains(body, `"turn:t.example"`) {
+		t.Fatalf("index with url: %d %s", w.Code, body)
+	}
 	if s, _ := e.hub.Get("b cam"); s.Running() {
 		t.Fatal("opening the player page must not connect an on-demand camera")
+	}
+
+	// Several streams: the player links the grid page (#164).
+	if !strings.Contains(body, `href="/grid"`) {
+		t.Error("player page lacks the link to the grid")
+	}
+	// The bare player for iframes has no header and no camera list.
+	w = e.do("GET", "/stream/player/b%20cam?embed=1", nil)
+	if body := w.Body.String(); w.Code != 200 || strings.Contains(body, "<header") || !strings.Contains(body, `id="stage"`) || !strings.Contains(body, `window.STREAM = "b cam"`) {
+		t.Fatalf("embedded player: %d %s", w.Code, body)
+	}
+	w = e.do("GET", "/grid", nil)
+	if body := w.Body.String(); w.Code != 200 || !strings.Contains(body, `src="/stream/player/b%20cam?embed=1"`) || !strings.Contains(body, `src="/stream/player/a%3ccam%3e?embed=1"`) {
+		t.Fatalf("grid: %d %s", w.Code, body)
+	}
+	w = e.do("GET", "/grid?streams=b%20cam,nope", nil)
+	if body := w.Body.String(); strings.Count(body, "<iframe") != 1 || !strings.Contains(body, "b%20cam") {
+		t.Fatalf("grid with streams=: %s", body)
 	}
 }
 
@@ -460,4 +544,66 @@ func TestAPIOnlyWithoutWeb(t *testing.T) {
 	if w.Code != 404 {
 		t.Fatalf("index without web: %d", w.Code)
 	}
+}
+
+// codecFakeViewer also reports codec generations, like stream.Viewer.
+type codecFakeViewer struct {
+	*fakeViewer
+	mu     sync.Mutex
+	codecs []av.CodecData
+	gen    uint64
+}
+
+func (v *codecFakeViewer) Codecs() ([]av.CodecData, uint64) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.codecs, v.gen
+}
+
+func (v *codecFakeViewer) set(c ...av.CodecData) {
+	v.mu.Lock()
+	v.codecs, v.gen = c, v.gen+1
+	v.mu.Unlock()
+}
+
+func TestForwardUpdatesCodecs(t *testing.T) {
+	m := &muxer{}
+	v := &codecFakeViewer{fakeViewer: newViewer()}
+	old := []av.CodecData{h264(t), aac(t)}
+	v.set(old...)
+	errc := make(chan error, 1)
+	go func() { errc <- Forward(context.Background(), m, v, old, 100*time.Millisecond) }()
+	v.ch <- av.Packet{Idx: 0, Data: []byte{1}, IsKeyFrame: true}
+	eventually(t, "first packet", func() bool { n, _ := m.state(); return n == 1 })
+	v.set(h264(t), aac(t)) // new SPS/PPS, same tracks
+	v.ch <- av.Packet{Idx: 0, Data: []byte{2}, IsKeyFrame: true}
+	if err := <-errc; !errors.Is(err, ErrNoPackets) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(m.updates) != 1 || m.updates[0].Type() != av.H264 {
+		t.Fatalf("updates = %v, want one for the H264 track", m.updates)
+	}
+
+	// A different track layout ends the viewer: the browser renegotiates.
+	m2 := &muxer{}
+	v2 := &codecFakeViewer{fakeViewer: newViewer()}
+	v2.set(old...)
+	go func() { errc <- Forward(context.Background(), m2, v2, old, time.Minute) }()
+	v2.ch <- av.Packet{Idx: 0, Data: []byte{1}}
+	eventually(t, "first packet", func() bool { n, _ := m2.state(); return n == 1 })
+	v2.set(h264(t))
+	v2.ch <- av.Packet{Idx: 0, Data: []byte{2}}
+	if err := <-errc; !errors.Is(err, ErrCodecsChanged) {
+		t.Fatalf("err = %v, want ErrCodecsChanged", err)
+	}
+}
+
+func TestForwardStopsWhenPeerLeaves(t *testing.T) {
+	m := &muxer{}
+	v := newViewer()
+	go m.Close() // the browser closed the tab
+	if err := Forward(context.Background(), m, v, []av.CodecData{h264(t)}, time.Minute); !errors.Is(err, ErrPeerGone) {
+		t.Fatalf("err = %v, want ErrPeerGone", err)
+	}
+	<-v.closed
 }

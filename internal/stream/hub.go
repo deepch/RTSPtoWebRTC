@@ -9,10 +9,13 @@ import (
 	"log"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/deepch/vdk/av"
+	"github.com/deepch/vdk/av/pubsub"
 	"github.com/deepch/vdk/codec/h264parser"
+	"github.com/deepch/vdk/codec/h265parser"
 )
 
 // Errors reported by streams.
@@ -30,6 +33,7 @@ type Config struct {
 	OnDemand     bool
 	DisableAudio bool
 	Debug        bool
+	MaxViewers   int // browsers at once, 0 is no limit
 }
 
 // Options tune a Hub. Zero values take the defaults.
@@ -39,7 +43,11 @@ type Options struct {
 	IdleTimeout   time.Duration // on-demand stop after no viewers, default 20s
 	PacketTimeout time.Duration // reconnect after source silence, default 20s
 	CodecTimeout  time.Duration // how long a viewer waits for codecs, default 10s
-	QueueSize     int           // packets buffered per viewer, default 256
+	QueueSize     int           // packets buffered per stream (GOP cache), default 1024
+	// PrepushMaxAge: an always-on stream pre-pushes its GOP only while the
+	// key frame is younger than this; an older GOP would be sent as a long
+	// burst and keep the browser behind live. Default 3s, negative: no limit.
+	PrepushMaxAge time.Duration
 }
 
 func (o *Options) defaults() {
@@ -59,7 +67,10 @@ func (o *Options) defaults() {
 		o.CodecTimeout = 10 * time.Second
 	}
 	if o.QueueSize <= 0 {
-		o.QueueSize = 256
+		o.QueueSize = 1024
+	}
+	if o.PrepushMaxAge == 0 {
+		o.PrepushMaxAge = 3 * time.Second
 	}
 }
 
@@ -115,7 +126,11 @@ func (h *Hub) newStream(name string, cfg Config, ephemeral bool) *Stream {
 		ephemeral: ephemeral,
 		changed:   make(chan struct{}),
 		viewers:   map[*Viewer]struct{}{},
+		queue:     pubsub.NewQueue(),
 	}
+	// One GOP is enough to start a viewer at the newest key frame.
+	s.queue.SetMaxGopCount(1)
+	s.queue.SetMaxPackets(h.opts.QueueSize)
 	h.streams[name] = s
 	return s
 }
@@ -154,6 +169,7 @@ func (h *Hub) remove(s *Stream) {
 	s.mu.Unlock()
 	if !busy && h.streams[s.name] == s {
 		delete(h.streams, s.name)
+		s.queue.Close()
 	}
 }
 
@@ -171,13 +187,36 @@ type Stream struct {
 	changed    chan struct{} // closed and replaced when codecs or lastErr change
 	viewers    map[*Viewer]struct{}
 	lastActive time.Time // last time somebody asked for the stream
+	gen        uint64    // bumped when codecs change
+
+	// queue fans packets out to viewers and keeps the packets since the
+	// last key frame. Always-on streams pre-push that GOP to a new viewer
+	// so the picture appears at once instead of after the next key frame.
+	queue   *pubsub.Queue
+	lastKey atomic.Int64 // wall clock of the newest key frame, Unix ns
+
+	// Packet times continue across sessions so a reconnect does not make
+	// them jump back. Only the worker goroutine uses these.
+	timeOffset time.Duration
+	lastTime   time.Duration
+	haveTime   bool
 }
 
 // Name returns the stream name.
 func (s *Stream) Name() string { return s.name }
 
+// OnDemand reports whether the stream connects only while it has viewers.
+// Otherwise it is always connected and pre-pushes the last GOP.
+func (s *Stream) OnDemand() bool { return s.cfg.OnDemand }
+
+// MaxViewers is the configured viewer limit, 0 for none.
+func (s *Stream) MaxViewers() int { return s.cfg.MaxViewers }
+
+// prepush reports whether the stream caches the GOP for new viewers.
+func (s *Stream) prepush() bool { return !s.cfg.OnDemand }
+
 // Codecs starts an on-demand stream if needed and waits until its codecs
-// can be used by a decoder (H.264 needs SPS and PPS).
+// can be used by a decoder (H.264 needs SPS and PPS, H.265 also VPS).
 func (s *Stream) Codecs(ctx context.Context) ([]av.CodecData, error) {
 	timeout := time.NewTimer(s.hub.opts.CodecTimeout)
 	defer timeout.Stop()
@@ -212,11 +251,15 @@ func Ready(codecs []av.CodecData) bool {
 		if c == nil {
 			return false
 		}
-		if h, ok := c.(h264parser.CodecData); ok {
-			// SPS() returns a dummy byte when SPS is missing, so look at the
-			// record itself (issues #85, #120, #179, #221).
-			if len(h.RecordInfo.SPS) == 0 || len(h.RecordInfo.SPS[0]) == 0 ||
-				len(h.RecordInfo.PPS) == 0 || len(h.RecordInfo.PPS[0]) == 0 {
+		// SPS() returns a dummy byte when SPS is missing, so look at the
+		// record itself (issues #85, #120, #179, #221).
+		switch h := c.(type) {
+		case h264parser.CodecData:
+			if !haveSets(h.RecordInfo.SPS, h.RecordInfo.PPS) {
+				return false
+			}
+		case h265parser.CodecData:
+			if !haveSets(h.RecordInfo.VPS, h.RecordInfo.SPS, h.RecordInfo.PPS) {
 				return false
 			}
 		}
@@ -224,14 +267,38 @@ func Ready(codecs []av.CodecData) bool {
 	return true
 }
 
-// Subscribe adds a viewer. Video viewers start at the next key frame.
+func haveSets(sets ...[][]byte) bool {
+	for _, s := range sets {
+		if len(s) == 0 || len(s[0]) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Subscribe adds a viewer. Video viewers start at the newest key frame
+// of an always-on stream (pre-push), otherwise at the next key frame.
+// Audio-only streams start at the next packet.
 func (s *Stream) Subscribe() *Viewer {
-	v := &Viewer{stream: s, ch: make(chan av.Packet, s.hub.opts.QueueSize), waitKey: true}
+	n := 0 // wait for the next key frame
+	if s.prepush() {
+		age := time.Since(time.Unix(0, s.lastKey.Load()))
+		if limit := s.hub.opts.PrepushMaxAge; limit < 0 || age <= limit {
+			n = 1
+		}
+	}
+	v := &Viewer{
+		stream: s,
+		cursor: s.queue.DelayedGopCount(n),
+		ch:     make(chan av.Packet, viewerBuffer),
+		done:   make(chan struct{}),
+	}
 	s.mu.Lock()
 	s.viewers[v] = struct{}{}
 	s.lastActive = time.Now()
 	s.start()
 	s.mu.Unlock()
+	go v.pump()
 	return v
 }
 
@@ -294,6 +361,7 @@ func (s *Stream) stop() {
 	s.mu.Lock()
 	s.running = false
 	s.codecs = nil
+	s.queue.WriteHeader(nil) // forget the old session's GOP
 	s.notify()
 	restart := len(s.viewers) > 0 && s.hub.ctx.Err() == nil
 	if restart {
@@ -311,6 +379,11 @@ func (s *Stream) session(ctx context.Context) error {
 		return err
 	}
 	defer src.Close()
+	// The new session's clock starts at 0; continue one frame after the
+	// last packet of the previous one.
+	if s.haveTime {
+		s.timeOffset = s.lastTime + 40*time.Millisecond
+	}
 	s.setCodecs(src.Codecs())
 
 	silence := time.NewTimer(s.hub.opts.PacketTimeout)
@@ -344,7 +417,12 @@ func (s *Stream) session(ctx context.Context) error {
 			// Any packet proves the source is alive. Waiting for key frames
 			// here killed cameras with a long GOP (issues #142, #174).
 			silence.Reset(s.hub.opts.PacketTimeout)
-			s.broadcast(*pkt)
+			p := *pkt
+			p.Time += s.timeOffset
+			if !s.haveTime || p.Time > s.lastTime {
+				s.lastTime, s.haveTime = p.Time, true
+			}
+			s.broadcast(p)
 		}
 	}
 }
@@ -361,6 +439,10 @@ func (s *Stream) setCodecs(codecs []av.CodecData) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.codecs = slices.Clone(codecs)
+	s.gen++
+	// Packets of the old codecs must not reach new viewers; live viewers
+	// continue at the next key frame.
+	s.queue.WriteHeader(s.codecs)
 	if Ready(codecs) {
 		s.lastErr = nil
 	}
@@ -380,56 +462,63 @@ func (s *Stream) notify() {
 	s.changed = make(chan struct{})
 }
 
-func (s *Stream) isVideo(idx int8) bool {
-	return int(idx) >= 0 && int(idx) < len(s.codecs) && s.codecs[idx] != nil && s.codecs[idx].Type().IsVideo()
-}
-
-func (s *Stream) hasVideo() bool {
-	for _, c := range s.codecs {
-		if c != nil && c.Type().IsVideo() {
-			return true
-		}
-	}
-	return false
-}
-
-// broadcast hands a packet to every viewer without blocking. A viewer whose
-// queue is full loses the packet and then waits for the next key frame, so
-// it never decodes a broken picture (issues #146, #180).
+// broadcast hands a packet to every viewer through the queue. It never
+// blocks: a viewer that falls a GOP behind skips to the newest key frame,
+// so it never decodes a broken picture (issues #146, #180).
 func (s *Stream) broadcast(pkt av.Packet) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	video := s.isVideo(pkt.Idx)
-	gate := s.hasVideo()
-	for v := range s.viewers {
-		if gate && v.waitKey {
-			if !video || !pkt.IsKeyFrame {
-				continue
-			}
-			v.waitKey = false
-		}
-		select {
-		case v.ch <- pkt:
-		default:
-			v.waitKey = gate
-		}
+	if pkt.IsKeyFrame {
+		s.lastKey.Store(time.Now().UnixNano())
 	}
+	s.queue.WritePacket(pkt)
 }
+
+// viewerBuffer is the channel between a viewer's queue cursor and its
+// reader. The queue itself holds the backlog.
+const viewerBuffer = 32
 
 // Viewer receives the packets of one stream.
 type Viewer struct {
-	stream  *Stream
-	ch      chan av.Packet
-	waitKey bool // guarded by stream.mu
-	once    sync.Once
+	stream *Stream
+	cursor *pubsub.QueueCursor
+	ch     chan av.Packet
+	done   chan struct{}
+	once   sync.Once
+}
+
+// pump copies packets from the queue cursor to the channel. While the
+// reader is slow it blocks and the cursor falls behind, which the queue
+// resolves by skipping to a key frame.
+func (v *Viewer) pump() {
+	for {
+		pkt, err := v.cursor.ReadPacket()
+		if err != nil {
+			return
+		}
+		select {
+		case v.ch <- pkt:
+		case <-v.done:
+			return
+		}
+	}
 }
 
 // Packets returns the packet channel. It is never closed; stop with Close.
 func (v *Viewer) Packets() <-chan av.Packet { return v.ch }
 
+// Codecs returns the stream's current codecs and a generation number that
+// changes whenever they do, e.g. after the camera sent new SPS/PPS.
+func (v *Viewer) Codecs() ([]av.CodecData, uint64) {
+	s := v.stream
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.codecs, s.gen
+}
+
 // Close removes the viewer from its stream. It is idempotent.
 func (v *Viewer) Close() {
 	v.once.Do(func() {
+		close(v.done)
+		v.cursor.Close()
 		s := v.stream
 		s.mu.Lock()
 		delete(s.viewers, v)
