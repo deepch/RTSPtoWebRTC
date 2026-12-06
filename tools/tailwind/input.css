@@ -1,0 +1,18 @@
+/* Source for web/static/css/app.css (committed, embedded into the binary).
+   Rebuild after changing classes in web/ with the standalone Tailwind CLI
+   (https://github.com/tailwindlabs/tailwindcss/releases/tag/v4.1.17):
+     tailwindcss -i tools/tailwind/input.css -o web/static/css/app.css --minify */
+@import "tailwindcss" source(none);
+@source "../../web/templates";
+@source "../../web/static/js";
+
+@theme {
+  /* System fonts only: the UI is embedded and must work offline. */
+  --font-sans: InterVariable, Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+@layer base {
+  html { -webkit-tap-highlight-color: transparent; }
+  ::selection { background: rgb(37 99 235 / 0.18); }
+}

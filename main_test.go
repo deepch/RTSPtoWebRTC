@@ -40,7 +40,7 @@ func TestLoadConfigFromFlags(t *testing.T) {
 }
 
 func TestEmbeddedWeb(t *testing.T) {
-	for _, f := range []string{"web/templates/index.tmpl", "web/templates/player.tmpl", "web/static/js/app.js", "web/static/css/bootstrap.min.css"} {
+	for _, f := range []string{"web/templates/index.tmpl", "web/templates/player.tmpl", "web/static/js/app.js", "web/static/css/app.css"} {
 		if _, err := webFS.Open(f); err != nil {
 			t.Errorf("%s not embedded: %v", f, err)
 		}

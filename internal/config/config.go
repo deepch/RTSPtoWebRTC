@@ -31,6 +31,10 @@ type Server struct {
 	// WebRTCPortMin and WebRTCPortMax limit the UDP ports used for media.
 	WebRTCPortMin uint16 `json:"webrtc_port_min"`
 	WebRTCPortMax uint16 `json:"webrtc_port_max"`
+	// WebRTCPort puts every WebRTC peer on this one port, UDP and TCP
+	// (ICE-TCP for networks that block UDP). One port to forward on a
+	// router or publish from Docker. Excludes the min/max range.
+	WebRTCPort uint16 `json:"webrtc_port"`
 	// CrossOriginDomains lists origins allowed by CORS. Empty means any
 	// origin, without credentials.
 	CrossOriginDomains []string `json:"cross_origin_domains"`
@@ -42,6 +46,8 @@ type Stream struct {
 	OnDemand     bool   `json:"on_demand"`
 	DisableAudio bool   `json:"disable_audio"`
 	Debug        bool   `json:"debug"`
+	// MaxViewers limits the browsers watching at once; 0 is no limit.
+	MaxViewers int `json:"max_viewers"`
 }
 
 // DefaultAddr is used when no listen address is configured.
@@ -85,6 +91,9 @@ func (c *Config) Normalize() error {
 	if (lo == 0) != (hi == 0) || lo > hi || (lo != 0 && lo == hi) {
 		return fmt.Errorf("config: webrtc_port_min (%d) and webrtc_port_max (%d) must be set together and min < max", lo, hi)
 	}
+	if c.Server.WebRTCPort != 0 && lo != 0 {
+		return errors.New("config: set either webrtc_port or webrtc_port_min/webrtc_port_max, not both")
+	}
 	var errs []error
 	for name, s := range c.Streams {
 		if strings.TrimSpace(name) == "" {
@@ -92,6 +101,9 @@ func (c *Config) Normalize() error {
 		}
 		if strings.TrimSpace(s.URL) == "" {
 			errs = append(errs, fmt.Errorf("config: stream %q has no url", name))
+		}
+		if s.MaxViewers < 0 {
+			errs = append(errs, fmt.Errorf("config: stream %q: max_viewers must not be negative", name))
 		}
 	}
 	return errors.Join(errs...)

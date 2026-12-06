@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pion/ice/v4"
+
 	"github.com/deepch/RTSPtoWebRTC/internal/config"
 	"github.com/deepch/RTSPtoWebRTC/internal/server"
 	"github.com/deepch/RTSPtoWebRTC/internal/stream"
@@ -42,13 +44,28 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 	defer cancel()
 	hub := stream.NewHub(ctx, stream.Options{})
 	for name, s := range cfg.Streams {
-		if err := hub.Add(name, stream.Config{URL: s.URL, OnDemand: s.OnDemand, DisableAudio: s.DisableAudio, Debug: s.Debug}); err != nil {
+		if err := hub.Add(name, stream.Config{URL: s.URL, OnDemand: s.OnDemand, DisableAudio: s.DisableAudio, Debug: s.Debug, MaxViewers: s.MaxViewers}); err != nil {
 			return err
 		}
 	}
 
+	var udpMux ice.UDPMux
+	var tcpMux ice.TCPMux
+	if port := int(cfg.Server.WebRTCPort); port != 0 {
+		u, t, err := server.ListenICE(port)
+		if err != nil {
+			return err
+		}
+		defer u.Close()
+		defer t.Close()
+		udpMux, tcpMux = u, t
+		log.Printf("WebRTC on port %d (UDP and TCP)", port)
+	}
+
 	web, _ := fs.Sub(webFS, "web")
 	srv, err := server.New(ctx, hub, server.Options{
+		ICEUDPMux:     udpMux,
+		ICETCPMux:     tcpMux,
 		ICEServers:    cfg.Server.ICEServers,
 		ICEUsername:   cfg.Server.ICEUsername,
 		ICECredential: cfg.Server.ICECredential,

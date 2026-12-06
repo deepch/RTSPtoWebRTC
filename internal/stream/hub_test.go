@@ -2,6 +2,7 @@ package stream
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	"github.com/deepch/vdk/av"
 	"github.com/deepch/vdk/codec"
 	"github.com/deepch/vdk/codec/h264parser"
+	"github.com/deepch/vdk/codec/h265parser"
 )
 
 // Real SPS/PPS of a 640x480 baseline stream.
@@ -142,6 +144,8 @@ func TestReady(t *testing.T) {
 		{"h264", []av.CodecData{h264(t)}, true},
 		{"audio only", []av.CodecData{codec.NewPCMAlawCodecData()}, true},
 		{"h264 and audio", []av.CodecData{h264(t), codec.NewPCMMulawCodecData()}, true},
+		{"h265 without parameter sets", []av.CodecData{h265parser.CodecData{}}, false},
+		{"h265", []av.CodecData{h265(t)}, true},
 	}
 	for _, c := range cases {
 		if got := Ready(c.codecs); got != c.want {
@@ -327,25 +331,42 @@ func TestSlowViewerResyncsOnKeyFrame(t *testing.T) {
 	v := s.Subscribe()
 	defer v.Close()
 
+	// The viewer does not read: its channel fills, then the stream queue
+	// (4 packets) overruns while the source keeps going.
 	src.packets <- &av.Packet{Idx: 0, Data: []byte{0}, IsKeyFrame: true}
-	for i := byte(1); i < 10; i++ { // overflow the queue
+	for i := byte(1); i < viewerBuffer+20; i++ {
 		src.packets <- &av.Packet{Idx: 0, Data: []byte{i}}
 	}
-	src.packets <- &av.Packet{Idx: 0, Data: []byte{10}, IsKeyFrame: true}
-	eventually(t, "queue to fill", func() bool { return len(v.Packets()) == 4 })
-	time.Sleep(20 * time.Millisecond)
-	for want := byte(0); want < 4; want++ {
-		if p := recv(t, v); p.Data[0] != want {
-			t.Fatalf("got %v, want %d", p.Data, want)
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{200}, IsKeyFrame: true}
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{201}}
+	time.Sleep(50 * time.Millisecond)
+
+	// The viewer gets a gap-free run from key frame 0; the rest of that
+	// GOP was lost, so it resumes at key frame 200 and never sees a
+	// P-frame without its key frame.
+	var got []byte
+	for {
+		p := recv(t, v)
+		got = append(got, p.Data[0])
+		if p.Data[0] == 201 {
+			break
 		}
 	}
-	noPacket(t, v) // 4..9 and the key frame 10 were dropped while full
-	src.packets <- &av.Packet{Idx: 0, Data: []byte{11}}
-	noPacket(t, v) // P-frame after a gap is not delivered
-	src.packets <- &av.Packet{Idx: 0, Data: []byte{12}, IsKeyFrame: true}
-	if p := recv(t, v); p.Data[0] != 12 {
-		t.Fatalf("got %v, want key frame 12", p.Data)
+	n := len(got)
+	// The run from 0 may be empty when the queue overran before the
+	// viewer read anything.
+	if n < 2 || got[n-2] != 200 {
+		t.Fatalf("got %v, want a run from 0, then 200, 201", got)
 	}
+	for i, b := range got[:n-2] {
+		if b != byte(i) {
+			t.Fatalf("gap inside the first GOP: %v", got)
+		}
+	}
+	if n-2 >= viewerBuffer+20 {
+		t.Fatalf("nothing was skipped: %v", got)
+	}
+	noPacket(t, v)
 }
 
 func TestAudioOnlyStreamNeedsNoKeyFrame(t *testing.T) {
@@ -447,4 +468,157 @@ func TestHubStopsWorkersOnCancel(t *testing.T) {
 	if !src.closed.Load() {
 		t.Fatal("source not closed on shutdown")
 	}
+}
+
+func TestAlwaysOnPrePushesGOP(t *testing.T) {
+	d := newDialer()
+	src := newFake(h264(t), codec.NewPCMAlawCodecData())
+	d.sources <- src
+	h := testHub(t, d, func(o *Options) { o.QueueSize = 8 })
+	h.Add("cam", Config{URL: "rtsp://x"})
+	s, _ := h.Get("cam")
+	if _, err := s.Codecs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	keep := s.Subscribe() // keeps broadcast observable
+	defer keep.Close()
+
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{1}} // before any key frame: not cached
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{2}, IsKeyFrame: true}
+	src.packets <- &av.Packet{Idx: 1, Data: []byte{3}}
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{4}}
+	for range 3 {
+		recv(t, keep)
+	}
+
+	// A late viewer gets the GOP at once, starting with the key frame.
+	v := s.Subscribe()
+	defer v.Close()
+	for _, want := range []byte{2, 3, 4} {
+		if p := recv(t, v); p.Data[0] != want {
+			t.Fatalf("pre-push packet = %v, want %d", p.Data, want)
+		}
+	}
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{5}}
+	if p := recv(t, v); p.Data[0] != 5 {
+		t.Fatalf("live packet after pre-push = %v", p.Data)
+	}
+
+	// A GOP longer than the queue is dropped: viewers wait for a key frame.
+	for i := byte(10); i < 20; i++ {
+		src.packets <- &av.Packet{Idx: 0, Data: []byte{i}}
+		recv(t, keep)
+	}
+	late := s.Subscribe()
+	defer late.Close()
+	noPacket(t, late)
+}
+
+func TestOnDemandDoesNotPrePush(t *testing.T) {
+	d := newDialer()
+	src := newFake(h264(t))
+	d.sources <- src
+	h := testHub(t, d, nil)
+	h.Add("cam", Config{URL: "rtsp://x", OnDemand: true})
+	s, _ := h.Get("cam")
+	a := s.Subscribe()
+	defer a.Close()
+	if _, err := s.Codecs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{1}, IsKeyFrame: true}
+	recv(t, a)
+	b := s.Subscribe()
+	defer b.Close()
+	noPacket(t, b)
+}
+
+func TestTimeContinuesAcrossReconnect(t *testing.T) {
+	d := newDialer()
+	first := newFake(h264(t))
+	d.sources <- first
+	h := testHub(t, d, nil)
+	h.Add("cam", Config{URL: "rtsp://x"})
+	s, _ := h.Get("cam")
+	s.Codecs(context.Background())
+	v := s.Subscribe()
+	defer v.Close()
+	first.packets <- &av.Packet{Idx: 0, Data: []byte{1}, IsKeyFrame: true, Time: 2 * time.Second}
+	if p := recv(t, v); p.Time != 2*time.Second {
+		t.Fatalf("time = %v", p.Time)
+	}
+
+	// The camera reconnects and its clock starts at 0 again; the viewer
+	// survives and time keeps going forward.
+	second := newFake(h264(t))
+	d.sources <- second
+	first.signals <- SignalStop
+	eventually(t, "reconnect", func() bool { return d.dials.Load() == 2 })
+	second.packets <- &av.Packet{Idx: 0, Data: []byte{2}, IsKeyFrame: true, Time: 0}
+	p := recv(t, v)
+	if p.Data[0] != 2 || p.Time <= 2*time.Second {
+		t.Fatalf("after reconnect got %v at %v, want a later time", p.Data, p.Time)
+	}
+}
+
+func TestViewerSeesCodecChange(t *testing.T) {
+	d := newDialer()
+	src := newFake(h264(t))
+	d.sources <- src
+	h := testHub(t, d, nil)
+	h.Add("cam", Config{URL: "rtsp://x"})
+	s, _ := h.Get("cam")
+	s.Codecs(context.Background())
+	v := s.Subscribe()
+	defer v.Close()
+	_, gen := v.Codecs()
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{1}, IsKeyFrame: true}
+	recv(t, v)
+
+	src.setCodecs(h264(t))
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{2}} // P-frame of the new codecs
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{3}, IsKeyFrame: true}
+	if p := recv(t, v); p.Data[0] != 3 {
+		t.Fatalf("after codec change got %v, want the key frame", p.Data)
+	}
+	if _, g := v.Codecs(); g == gen {
+		t.Fatal("codec generation did not change")
+	}
+}
+
+func TestPrepushSkipsOldGOP(t *testing.T) {
+	d := newDialer()
+	src := newFake(h264(t))
+	d.sources <- src
+	h := testHub(t, d, func(o *Options) { o.PrepushMaxAge = 30 * time.Millisecond })
+	h.Add("cam", Config{URL: "rtsp://x"})
+	s, _ := h.Get("cam")
+	s.Codecs(context.Background())
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{1}, IsKeyFrame: true}
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{2}}
+	eventually(t, "packets to reach the queue", func() bool { return s.lastKey.Load() != 0 })
+	time.Sleep(60 * time.Millisecond)
+
+	// The cached GOP is too old to replay: wait for the next key frame.
+	v := s.Subscribe()
+	defer v.Close()
+	noPacket(t, v)
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{3}}
+	src.packets <- &av.Packet{Idx: 0, Data: []byte{4}, IsKeyFrame: true}
+	if p := recv(t, v); p.Data[0] != 4 {
+		t.Fatalf("got %v, want the next key frame", p.Data)
+	}
+}
+
+func h265(t *testing.T) h265parser.CodecData {
+	t.Helper()
+	unhex := func(s string) []byte { b, _ := hex.DecodeString(s); return b }
+	c, err := h265parser.NewCodecDataFromVPSAndSPSAndPPS(
+		unhex("40010c01ffff01600000030090000003000003005dba0240"),
+		unhex("42010101600000030090000003000003005da00280802d165ba924caf0168080000003008000000c84"),
+		unhex("4401c172b44240"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
