@@ -72,7 +72,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 | 包 | 职责 |
 |---|---|
 | `internal/config` | `config.json`：解析、默认值、校验 |
-| `internal/stream` | RTSP 会话（vdk `format/rtsp`）、重连、向 viewer 分发（vdk `av/pubsub`） |
+| vdk `av/relay` | RTSP 会话（vdk `format/rtsp`）、重连、向 viewer 分发（vdk `av/pubsub`） |
 | `internal/server` | 页面、信令 API、CORS、数据包 → vdk `webrtcv4` muxer |
 
 `main.go` 把它们连接在一起，并处理命令行参数和关闭流程。

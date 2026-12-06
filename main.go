@@ -18,9 +18,10 @@ import (
 
 	"github.com/pion/ice/v4"
 
+	"github.com/deepch/vdk/av/relay"
+
 	"github.com/deepch/RTSPtoWebRTC/internal/config"
 	"github.com/deepch/RTSPtoWebRTC/internal/server"
-	"github.com/deepch/RTSPtoWebRTC/internal/stream"
 )
 
 //go:embed web
@@ -42,9 +43,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	hub := stream.NewHub(ctx, stream.Options{})
+	hub := relay.NewHub(ctx, relay.Options{})
 	for name, s := range cfg.Streams {
-		if err := hub.Add(name, stream.Config{URL: s.URL, OnDemand: s.OnDemand, DisableAudio: s.DisableAudio, Debug: s.Debug, MaxViewers: s.MaxViewers}); err != nil {
+		if err := hub.Add(name, relay.Config{URL: s.URL, OnDemand: s.OnDemand, DisableAudio: s.DisableAudio, Debug: s.Debug, UDP: s.UDP, InsecureTLS: s.InsecureTLS, MaxViewers: s.MaxViewers}); err != nil {
 			return err
 		}
 	}

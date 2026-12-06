@@ -64,11 +64,11 @@ dominated by SRTP encryption, which is per viewer.
 flowchart TD
     main["main.go<br/>flags, signals, wiring"]
     config["internal/config<br/>config.json: parse, defaults, validation"]
-    stream["internal/stream<br/>Hub, Stream, Viewer, RTSP source"]
     server["internal/server<br/>pages, signalling API, CORS, Forward"]
     web["web/<br/>templates, app.js, Tailwind CSS<br/>(embedded with go:embed)"]
 
     subgraph vdk["github.com/deepch/vdk"]
+        stream["av/relay<br/>Hub, Stream, Viewer, RTSP source"]
         rtsp["format/rtsp<br/>RTSP client, RTP depacketizer"]
         pubsub["av/pubsub<br/>GOP-aware packet queue"]
         webrtc["format/webrtcv4<br/>pion/webrtc v4 muxer"]
@@ -90,12 +90,13 @@ flowchart TD
 | Package | Owns | Does not know about |
 |---|---|---|
 | `internal/config` | the JSON file, defaults, validation, unknown-key warnings | streams, HTTP |
-| `internal/stream` | RTSP sessions, reconnects, on-demand start and stop, the GOP cache, viewers | WebRTC, HTTP |
+| vdk `av/relay` | RTSP sessions, reconnects, on-demand start and stop, the GOP cache, viewers | WebRTC, HTTP |
 | `internal/server` | routes, templates, CORS, one muxer per peer, the viewer limit | RTSP |
 | `main.go` | flags, the single-port ICE listener, graceful shutdown | — |
 
-`internal/stream` hands out `av.Packet`s and `av.CodecData`; any muxer that
-accepts them could replace WebRTC.
+`av/relay` hands out `av.Packet`s and `av.CodecData`; any muxer that
+accepts them could replace WebRTC. RTSPtoHLS, RTSPtoWSMP4f, RTSPtoImage
+and RTSPtoRTMP use the same package.
 
 ## Starting playback
 
@@ -268,9 +269,9 @@ the media.
 
 | What | Value | Where |
 |---|---|---|
-| TCP connect to the camera | 3 s | `internal/stream/source.go` |
-| DESCRIBE through PLAY and the first SPS/PPS | 10 s | `internal/stream/source.go` |
-| RTSP read; keep-alive interval | 10 s; 10 s | `internal/stream/source.go` |
+| TCP connect to the camera | 3 s | vdk `av/relay/source.go` |
+| DESCRIBE through PLAY and the first SPS/PPS | 10 s | vdk `av/relay/source.go` |
+| RTSP read; keep-alive interval | 10 s; 10 s | vdk `av/relay/source.go` |
 | reconnect after a failure | 1 s | `stream.Options.RetryDelay` |
 | source silent, reconnect | 20 s | `stream.Options.PacketTimeout` |
 | on-demand stream idle, disconnect | 20 s | `stream.Options.IdleTimeout` |

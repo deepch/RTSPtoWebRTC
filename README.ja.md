@@ -78,7 +78,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 | パッケージ | 役割 |
 |---|---|
 | `internal/config` | `config.json`：解析、デフォルト値、検証 |
-| `internal/stream` | RTSP セッション（vdk `format/rtsp`）、再接続、viewer への配信（vdk `av/pubsub`） |
+| vdk `av/relay` | RTSP セッション（vdk `format/rtsp`）、再接続、viewer への配信（vdk `av/pubsub`） |
 | `internal/server` | ページ、シグナリング API、CORS、パケット → vdk `webrtcv4` muxer |
 
 `main.go` がこれらを結び付け、フラグとシャットダウンを処理します。

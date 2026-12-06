@@ -46,6 +46,10 @@ type Stream struct {
 	OnDemand     bool   `json:"on_demand"`
 	DisableAudio bool   `json:"disable_audio"`
 	Debug        bool   `json:"debug"`
+	// UDP asks the camera for RTP over UDP instead of TCP.
+	UDP bool `json:"udp"`
+	// InsecureTLS accepts any certificate for rtsps:// (self-signed cameras).
+	InsecureTLS bool `json:"insecure_tls"`
 	// MaxViewers limits the browsers watching at once; 0 is no limit.
 	MaxViewers int `json:"max_viewers"`
 }
