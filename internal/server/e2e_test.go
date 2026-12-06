@@ -13,9 +13,8 @@ import (
 	"time"
 
 	"github.com/deepch/vdk/av"
+	"github.com/deepch/vdk/av/relay"
 	"github.com/pion/webrtc/v4"
-
-	"github.com/deepch/RTSPtoWebRTC/internal/stream"
 )
 
 // client is a browser stand-in built on pion.
@@ -91,8 +90,8 @@ func TestEndToEndWebRTC(t *testing.T) {
 	src := newSource(h264(t))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	hub := stream.NewHub(ctx, stream.Options{Dial: func(stream.Config) (stream.Source, error) { return src, nil }})
-	hub.Add("cam 1", stream.Config{URL: "rtsp://cam"})
+	hub := relay.NewHub(ctx, relay.Options{Dial: func(relay.Config) (relay.Source, error) { return src, nil }})
+	hub.Add("cam 1", relay.Config{URL: "rtsp://cam"})
 	// An unreachable STUN server: the LAN must work without internet
 	// (issue #182).
 	srv, err := New(ctx, hub, Options{ICEServers: []string{"stun:127.0.0.1:9"}, NoPacketTimeout: 30 * time.Second})
@@ -181,8 +180,8 @@ func TestEndToEndSinglePort(t *testing.T) {
 	src := newSource(h264(t))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	hub := stream.NewHub(ctx, stream.Options{Dial: func(stream.Config) (stream.Source, error) { return src, nil }})
-	hub.Add("cam", stream.Config{URL: "rtsp://cam"})
+	hub := relay.NewHub(ctx, relay.Options{Dial: func(relay.Config) (relay.Source, error) { return src, nil }})
+	hub.Add("cam", relay.Config{URL: "rtsp://cam"})
 	srv, err := New(ctx, hub, Options{ICEUDPMux: udpMux, ICETCPMux: tcpMux})
 	if err != nil {
 		t.Fatal(err)

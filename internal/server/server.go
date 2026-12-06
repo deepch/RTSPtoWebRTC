@@ -19,11 +19,10 @@ import (
 	"time"
 
 	"github.com/deepch/vdk/av"
+	"github.com/deepch/vdk/av/relay"
 	webrtc "github.com/deepch/vdk/format/webrtcv4"
 	"github.com/pion/ice/v4"
 	pion "github.com/pion/webrtc/v4"
-
-	"github.com/deepch/RTSPtoWebRTC/internal/stream"
 )
 
 // Options configure the server.
@@ -65,27 +64,27 @@ type Muxer interface {
 // Server serves HTTP. Create it with New.
 type Server struct {
 	ctx  context.Context
-	hub  *stream.Hub
+	hub  *relay.Hub
 	opts Options
 	tmpl *template.Template
 	mux  *http.ServeMux
 
 	mu    sync.Mutex
-	peers map[*stream.Stream]int // peers per stream, for max_viewers
+	peers map[*relay.Stream]int // peers per stream, for max_viewers
 }
 
 // ErrTooManyViewers is returned when a stream has max_viewers peers.
 var ErrTooManyViewers = errors.New("stream has the maximum number of viewers")
 
 // New builds the handler. Viewer sessions end when ctx is cancelled.
-func New(ctx context.Context, hub *stream.Hub, opts Options) (*Server, error) {
+func New(ctx context.Context, hub *relay.Hub, opts Options) (*Server, error) {
 	if opts.NoPacketTimeout <= 0 {
 		opts.NoPacketTimeout = 30 * time.Second
 	}
 	if opts.NewMuxer == nil {
 		opts.NewMuxer = func(o webrtc.Options) Muxer { return webrtc.NewMuxer(o) }
 	}
-	s := &Server{ctx: ctx, hub: hub, opts: opts, mux: http.NewServeMux(), peers: map[*stream.Stream]int{}}
+	s := &Server{ctx: ctx, hub: hub, opts: opts, mux: http.NewServeMux(), peers: map[*relay.Stream]int{}}
 
 	s.mux.HandleFunc("GET /stream/codec/{uuid}", s.codecs)
 	s.mux.HandleFunc("POST /stream/receiver/{uuid}", s.receiver)
@@ -145,7 +144,7 @@ func (s *Server) player(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("uuid")
 	st, ok := s.hub.Get(name)
 	if !ok {
-		http.Error(w, stream.ErrNotFound.Error(), http.StatusNotFound)
+		http.Error(w, relay.ErrNotFound.Error(), http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -209,7 +208,7 @@ type track struct {
 func (s *Server) codecs(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.hub.Get(r.PathValue("uuid"))
 	if !ok {
-		httpError(w, stream.ErrNotFound)
+		httpError(w, relay.ErrNotFound)
 		return
 	}
 	codecs, err := st.Codecs(r.Context())
@@ -234,7 +233,7 @@ func (s *Server) codecs(w http.ResponseWriter, r *http.Request) {
 func (s *Server) receiver(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.hub.Get(r.PathValue("uuid"))
 	if !ok {
-		httpError(w, stream.ErrNotFound)
+		httpError(w, relay.ErrNotFound)
 		return
 	}
 	answer, _, err := s.connect(r.Context(), st, r.PostFormValue("data"))
@@ -272,7 +271,7 @@ func (s *Server) byURL(w http.ResponseWriter, r *http.Request) {
 
 // connect negotiates WebRTC for one viewer and starts feeding it. It
 // returns the base64 SDP answer and the kinds of the offered tracks.
-func (s *Server) connect(ctx context.Context, st *stream.Stream, offer64 string) (string, []string, error) {
+func (s *Server) connect(ctx context.Context, st *relay.Stream, offer64 string) (string, []string, error) {
 	if offer64 == "" {
 		return "", nil, errBadOffer
 	}
@@ -344,7 +343,7 @@ func (s *Server) configureICE(se *pion.SettingEngine) {
 
 // acquire counts a peer against the stream's max_viewers. Peers count
 // from the offer on, so a burst of offers cannot overshoot the limit.
-func (s *Server) acquire(st *stream.Stream) bool {
+func (s *Server) acquire(st *relay.Stream) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if limit := st.MaxViewers(); limit > 0 && s.peers[st] >= limit {
@@ -354,7 +353,7 @@ func (s *Server) acquire(st *stream.Stream) bool {
 	return true
 }
 
-func (s *Server) release(st *stream.Stream) {
+func (s *Server) release(st *relay.Stream) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.peers[st]--; s.peers[st] <= 0 {
@@ -365,7 +364,7 @@ func (s *Server) release(st *stream.Stream) {
 // serve feeds one peer. It subscribes only once the peer is connected:
 // packets sent earlier would be dropped, and an always-on stream's cached
 // GOP then starts the picture at once.
-func (s *Server) serve(st *stream.Stream, m Muxer, codecs []av.CodecData) {
+func (s *Server) serve(st *relay.Stream, m Muxer, codecs []av.CodecData) {
 	select {
 	case <-m.Connected():
 	case <-m.Done():
@@ -395,7 +394,7 @@ var errBadOffer = errors.New("bad SDP offer")
 
 func statusOf(err error) int {
 	switch {
-	case errors.Is(err, stream.ErrNotFound):
+	case errors.Is(err, relay.ErrNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, errBadOffer):
 		return http.StatusBadRequest
@@ -403,7 +402,7 @@ func statusOf(err error) int {
 		return http.StatusUnsupportedMediaType
 	case errors.Is(err, ErrTooManyViewers):
 		return http.StatusTooManyRequests
-	case errors.Is(err, stream.ErrNotReady):
+	case errors.Is(err, relay.ErrNotReady):
 		return http.StatusBadGateway
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return http.StatusServiceUnavailable
