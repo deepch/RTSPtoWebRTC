@@ -3,7 +3,7 @@ module github.com/deepch/RTSPtoWebRTC
 go 1.26.0
 
 require (
-	github.com/deepch/vdk v0.0.29
+	github.com/deepch/vdk v0.0.32
 	github.com/pion/ice/v4 v4.4.9
 	github.com/pion/webrtc/v4 v4.2.29
 )
