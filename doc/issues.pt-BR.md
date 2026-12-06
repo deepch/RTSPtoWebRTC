@@ -24,11 +24,21 @@ relatos misturam vários problemas e aparecem em mais de um grupo.
 | [#146], [#180] | imagem verde ou congelada sob carga | um viewer que fica para trás descarta pacotes e retoma no próximo quadro-chave em vez de decodificar uma imagem corrompida; ele não deixa mais os outros viewers lentos. Quadros muito grandes (#180, 5520×2400) ainda podem ser demais para o decodificador do navegador | `TestSlowViewerResyncsOnKeyFrame` |
 | [#182], [#172] | `setRemoteDescription` falha com uma resposta vazia | o servidor responde erros com código de status e texto, o player os mostra e tenta de novo; uma LAN sem internet funciona quando `ice_servers` aponta para um STUN local ou inacessível | `TestReceiverRejectsBadOffer`, `TestEndToEndWebRTC` (STUN inacessível) |
 | [#71] | travamentos com vários viewers | a distribuição nunca bloqueia: cada viewer tem sua própria fila. Cada peer WebRTC ainda criptografa sua própria cópia, então o uso de CPU cresce com os viewers | `TestAlwaysOnStreamStartsAndFansOut`, `TestEndToEndWebRTC` (dois clientes) |
-| [#130] | a memória cresce | viewers são liberados quando o peer falha, streams abertos por `POST /stream` são descartados quando ociosos. Para peers que nunca conectam, veja a lacuna do vdk abaixo | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError` |
+| [#130], [#87], [#112], [#99] | a memória cresce; peers que nunca conectam | viewers são liberados quando o peer falha, streams abertos por `POST /stream` são descartados quando ociosos, e um peer que nunca conecta é fechado pelo muxer vdk `webrtcv4` (timeout de conexão) e libera seu viewer | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError`, `TestForwardStopsWhenPeerLeaves` |
 | [#114], [#176], [#238], [#168], [#192], [#216] | `go run *.go` falha: Go antigo, gccgo, `-marm`, `noexec /tmp` | um único `go run .`/`go build`, Go 1.25 obrigatório, sem cgo (`CGO_ENABLED=0`), compilar e depois rodar o binário | builds da CI |
 | [#110], [#115], [#223] | Windows, Windows 32 bits | `build.cmd` e a CI compilam `windows/386` e `windows/amd64`. Um timeout da câmera no Windows (#115) é o firewall | compilação cruzada na CI |
 | [#113], [#139], [#229] | embutir um stream na minha página | API HTTP documentada no README, o player é um script de 60 linhas para copiar | `TestCodecEndpoint`, `TestReceiverEndpoint` |
 | [#157] | migração da configuração do Renovate | `config:recommended`, `go mod tidy` após as atualizações | — |
+| [#195] | `461 Unsupported Transport` de servidores só UDP | vdk `format/rtsp` pede RTP sobre TCP e muda para RTP sobre UDP ao receber 461 | vdk `TestUDPAfter461` |
+| [#116] | `Stream Exit Rtsp Disconnect` sem motivo | o log diz por que a sessão com a câmera terminou (EOF, timeout, status do SETUP, sem RTP sobre UDP) | `TestSilentSourceReconnects` |
+| [#86] | Opus distorcido com quadros de 5 ms/10 ms | os timestamps RTP vêm dos tempos de pacote da câmera, não de 20 ms fixos; o áudio não passa mais pelo separador de NAL do H.264 | vdk `TestEndToEndTiming`, `TestAudioPassesThrough` |
+| [#134], [#194], [#202] | câmeras H.265 | o H.265 vai para navegadores que o oferecem (Chrome/Edge com decodificação por hardware, Safari); os outros recebem só a trilha de áudio, ou 415 sem áudio | vdk `TestH265EndToEnd`, `TestH265NotOfferedIsSkipped` |
+| [#182] | não dá para desligar o STUN; 10 s de coleta ICE | sem servidor STUN padrão; a coleta é limitada (1 s), um STUN inacessível não atrasa a resposta | vdk `TestAnswerDoesNotWaitForDeadSTUN` |
+| [#162], [#163], [#170] | funciona na LAN, não pela internet | `webrtc_port` coloca todos os peers em uma porta UDP e TCP (ICE-TCP onde o UDP é bloqueado): redirecione essa única porta e coloque o IP público em `ice_candidates` | `TestEndToEndSinglePort` |
+| [#123] | limitar viewers por stream | `max_viewers`; os viewers excedentes recebem 429 | `TestMaxViewers` |
+| [#164] | vários streams em uma página | `/grid` mostra todas as câmeras; `/stream/player/{name}?embed=1` é o player puro para um `<iframe>` | `TestPages` |
+| [#103] | MPEG-TS sobre RTP (payload 33) | vdk `format/rtsp` demultiplexa o transport stream e reproduz seu vídeo H.264; as outras trilhas são descartadas | vdk `TestMP2T` |
+| — | alerta GO-2026-4479 do `pion/dtls/v2` | vdk `webrtcv4` usa `pion/webrtc/v4` com `pion/dtls/v3` | — |
 
 ## Abertas: falta no vdk
 
@@ -37,15 +47,7 @@ projeto não modifica.
 
 | Issue | O que falta no vdk |
 |---|---|
-| [#195] | `rtspv2` só faz RTP sobre TCP (interleaved). Servidores que oferecem só UDP respondem `461 Unsupported Transport` |
-| [#116] | `rtspv2` informa `SignalStreamRTPStop` sem motivo; o servidor reconecta após 1 s, mas não consegue dizer por que a câmera fechou |
 | [#126] | quadros-chave são detectados apenas por unidades NAL IDR; streams com intra refresh (I-slices, sem IDR) nunca começam no navegador |
-| [#86] | `rtspv2` dá a cada pacote Opus uma duração fixa de 20 ms, então quadros de 5 ms e 10 ms soam distorcidos; payloads G.711 passam pelo divisor de NAL do H.264 (`SplitNALUs`), que pode cortar áudio que por acaso pareça um código de início |
-| [#103] | `rtspv2` não tem MPEG-TS sobre RTP (payload 33). O panic do relato está no antigo `format/rtsp`, que não é usado aqui |
-| [#134], [#194], [#202] | `webrtcv3` não tem trilha H.265. Os navegadores já decodificam H.265 via WebRTC em algumas plataformas, mas o muxer só adiciona H.264 |
-| [#130], [#87], [#112], [#99] | o muxer `webrtcv3` não expõe o estado ICE nem um canal "done". Um peer que nunca conecta mantém seu viewer até o stream parar de enviar; só um peer que se desconecta é liberado na hora |
-| [#182] | com `ice_servers` vazio o muxer adiciona `stun.l.google.com` por conta própria e espera 10 s pela coleta ICE. Não há como desligar o STUN |
-| — | `pion/dtls/v2` (via `pion/webrtc/v3` no vdk) tem o aviso GO-2026-4479; a correção existe apenas em `pion/dtls/v3`, o que exige o vdk em `pion/webrtc/v4` |
 
 ## Abertas: precisam de transcodificação
 
@@ -56,7 +58,7 @@ codificador, em Go só com cgo e ffmpeg. Use uma configuração da câmera ou
 coloque ffmpeg/mediamtx na frente.
 
 [#80] áudio MP3 · [#101], [#190] áudio AAC · [#89], [#128] VP8/VP9 para
-dispositivos sem H.264 · [#134], [#194] H.265 · [#189], [#207] resolução
+dispositivos sem H.264 · H.265 para navegadores sem H.265 · [#189], [#207] resolução
 menor · [#83] `yuv444p` vindo do ffmpeg (navegadores decodificam apenas 4:2:0;
 use `-pix_fmt yuv420p`) · [#118] travadas com B-frames (use `-bf 0`) ·
 [#143], [#246] dispositivos cujo decodificador H.264 falha (Android TV, Exynos).
@@ -67,17 +69,17 @@ Mantido pequeno de propósito; o [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb
 cobre a maioria deles.
 
 [#104] controle de acesso por câmera (coloque um proxy reverso com
-autenticação na frente) · [#123] limite de viewers · [#106] gravação · [#119],
+autenticação na frente) · [#106] gravação · [#119],
 [#215], [#217] snapshots e quadros · [#150] arquivo como fonte · [#191] entrada
 RTP pura · [#196] enviar para um servidor remoto · [#209] áudio bidirecional ·
-[#208] FPS · [#245] ion-SFU · [#164] vários streams em uma página ·
+[#208] FPS · [#245] ion-SFU · 
 [#203] Home Assistant.
 
 ## Não é um bug deste projeto
 
 | Issue | Resposta |
 |---|---|
-| [#99], [#87], [#112], [#162], [#163], [#170], [#173], [#241] | O WebRTC precisa de um caminho UDP. Pela internet ou atrás de NAT use STUN/TURN (`ice_servers`), ou `ice_candidates` com uma faixa `webrtc_port_min`–`max` aberta. Túneis HTTP como o ngrok transportam apenas a sinalização |
+| [#99], [#87], [#112], [#173], [#241] | O WebRTC precisa de um caminho entre o navegador e o servidor. Pela internet ou atrás de NAT use STUN/TURN (`ice_servers`), ou `webrtc_port` mais o IP público em `ice_candidates`. Túneis HTTP como o ngrok transportam apenas a sinalização |
 | [#111], [#204] | as credenciais vão na URL; codifique com porcentagem os caracteres especiais. Câmeras Bosch precisam da URL de túnel RTSP delas (`h26x=4`) |
 | [#178] | o caminho da Hikvision é `/Streaming/Channels/101`, sem `ISAPI` |
 | [#200] | o servidor não mantém buffer; o atraso vem do GOP da câmera (um viewer começa em um quadro-chave) e da rede |

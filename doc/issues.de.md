@@ -25,11 +25,21 @@ Gruppe auf.
 | [#146], [#180] | grünes oder eingefrorenes Bild unter Last | ein Viewer, der zurückfällt, verwirft Pakete und macht beim nächsten Keyframe weiter, statt ein kaputtes Bild zu dekodieren; er bremst andere Viewer nicht mehr aus. Sehr große Frames (#180, 5520×2400) können für den Decoder des Browsers weiterhin zu viel sein | `TestSlowViewerResyncsOnKeyFrame` |
 | [#182], [#172] | `setRemoteDescription` scheitert an einer leeren Antwort | der Server beantwortet Fehler mit Statuscode und Text, der Player zeigt sie an und versucht es erneut; ein LAN ohne Internet funktioniert, wenn `ice_servers` auf einen lokalen oder nicht erreichbaren STUN zeigt | `TestReceiverRejectsBadOffer`, `TestEndToEndWebRTC` (nicht erreichbarer STUN) |
 | [#71] | Hänger bei mehreren Viewern | die Verteilung blockiert nie: jeder Viewer hat seine eigene Queue. Jeder WebRTC-Peer verschlüsselt weiterhin seine eigene Kopie, daher wächst die CPU-Last mit der Zahl der Viewer | `TestAlwaysOnStreamStartsAndFansOut`, `TestEndToEndWebRTC` (zwei Clients) |
-| [#130] | Speicher wächst | Viewer werden freigegeben, wenn der Peer fehlschlägt, per `POST /stream` geöffnete Streams werden im Leerlauf verworfen. Zu Peers, die nie verbinden, siehe die vdk-Lücke unten | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError` |
+| [#130], [#87], [#112], [#99] | Speicher wächst; Peers, die nie verbinden | Viewer werden freigegeben, wenn der Peer fehlschlägt, per `POST /stream` geöffnete Streams werden im Leerlauf verworfen, und ein Peer, der nie verbindet, wird vom vdk-`webrtcv4`-Muxer geschlossen (Verbindungs-Timeout) und gibt seinen Viewer frei | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError`, `TestForwardStopsWhenPeerLeaves` |
 | [#114], [#176], [#238], [#168], [#192], [#216] | `go run *.go` schlägt fehl: altes Go, gccgo, `-marm`, `noexec /tmp` | ein einziges `go run .`/`go build`, Go 1.25 erforderlich, kein cgo (`CGO_ENABLED=0`), erst bauen, dann das Binary starten | CI-Builds |
 | [#110], [#115], [#223] | Windows, 32-Bit-Windows | `build.cmd` und die CI bauen `windows/386` und `windows/amd64`. Ein Kamera-Timeout unter Windows (#115) liegt an der Firewall | CI-Cross-Compile |
 | [#113], [#139], [#229] | einen Stream in meine Seite einbetten | HTTP-API im README dokumentiert, der Player ist ein 60-Zeilen-Skript zum Kopieren | `TestCodecEndpoint`, `TestReceiverEndpoint` |
 | [#157] | Migration der Renovate-Konfiguration | `config:recommended`, `go mod tidy` nach Updates | — |
+| [#195] | `461 Unsupported Transport` von Servern, die nur UDP können | vdk `format/rtsp` fragt nach RTP über TCP und wechselt bei 461 zu RTP über UDP | vdk `TestUDPAfter461` |
+| [#116] | `Stream Exit Rtsp Disconnect` ohne Grund | das Log sagt, warum die Kamera-Sitzung endete (EOF, Timeout, SETUP-Status, kein RTP über UDP) | `TestSilentSourceReconnects` |
+| [#86] | verzerrtes Opus mit 5-ms-/10-ms-Frames | RTP-Zeitstempel kommen aus den Paketzeiten der Kamera statt fester 20 ms; Audio läuft nicht mehr durch den H.264-NAL-Splitter | vdk `TestEndToEndTiming`, `TestAudioPassesThrough` |
+| [#134], [#194], [#202] | H.265-Kameras | H.265 geht an Browser, die es anbieten (Chrome/Edge mit Hardware-Dekodierung, Safari); andere bekommen nur die Audiospur, oder 415 ohne Audio | vdk `TestH265EndToEnd`, `TestH265NotOfferedIsSkipped` |
+| [#182] | STUN lässt sich nicht abschalten; 10 s ICE-Gathering | kein Standard-STUN-Server; das Gathering ist begrenzt (1 s), ein nicht erreichbarer STUN verzögert die Antwort nicht | vdk `TestAnswerDoesNotWaitForDeadSTUN` |
+| [#162], [#163], [#170] | funktioniert im LAN, nicht über das Internet | `webrtc_port` legt jeden Peer auf einen UDP- und TCP-Port (ICE-TCP, wo UDP blockiert ist): diesen einen Port weiterleiten und die öffentliche IP in `ice_candidates` eintragen | `TestEndToEndSinglePort` |
+| [#123] | Viewer pro Stream begrenzen | `max_viewers`; weitere Viewer bekommen 429 | `TestMaxViewers` |
+| [#164] | mehrere Streams auf einer Seite | `/grid` zeigt alle Kameras; `/stream/player/{name}?embed=1` ist der nackte Player für ein `<iframe>` | `TestPages` |
+| [#103] | MPEG-TS über RTP (Payload 33) | vdk `format/rtsp` demultiplext den Transportstrom und spielt sein H.264-Video ab; andere Spuren darin werden verworfen | vdk `TestMP2T` |
+| — | `pion/dtls/v2`-Advisory GO-2026-4479 | vdk `webrtcv4` nutzt `pion/webrtc/v4` mit `pion/dtls/v3` | — |
 
 ## Offen: fehlt in vdk
 
@@ -38,15 +48,7 @@ dieses Projekt nicht verändert.
 
 | Issue | Was vdk fehlt |
 |---|---|
-| [#195] | `rtspv2` kann RTP nur über TCP (interleaved). Server, die nur UDP anbieten, antworten mit `461 Unsupported Transport` |
-| [#116] | `rtspv2` meldet `SignalStreamRTPStop` ohne Grund; der Server verbindet nach 1 s neu, kann aber nicht sagen, warum die Kamera geschlossen hat |
 | [#126] | Keyframes werden nur an IDR-NAL-Einheiten erkannt; Streams mit Intra Refresh (I-Slices, kein IDR) starten im Browser nie |
-| [#86] | `rtspv2` gibt jedem Opus-Paket eine feste Dauer von 20 ms, daher klingen 5-ms- und 10-ms-Frames verzerrt; G.711-Payloads laufen durch den H.264-NAL-Splitter (`SplitNALUs`), der Audio zerschneiden kann, das zufällig wie ein Startcode aussieht |
-| [#103] | `rtspv2` hat kein MPEG-TS über RTP (Payload 33). Der panic im Bericht liegt im alten `format/rtsp`, das hier nicht verwendet wird |
-| [#134], [#194], [#202] | `webrtcv3` hat keine H.265-Spur. Browser dekodieren H.265 über WebRTC inzwischen auf manchen Plattformen, aber der Muxer fügt nur H.264 hinzu |
-| [#130], [#87], [#112], [#99] | der `webrtcv3`-Muxer stellt weder den ICE-Zustand noch einen "done"-Kanal bereit. Ein Peer, der nie verbindet, behält seinen Viewer, bis der Stream aufhört zu senden; nur ein Peer, der die Verbindung trennt, wird sofort freigegeben |
-| [#182] | bei leerem `ice_servers` fügt der Muxer selbst `stun.l.google.com` hinzu und wartet 10 s auf das ICE-Gathering. STUN lässt sich nicht abschalten |
-| — | `pion/dtls/v2` (über `pion/webrtc/v3` in vdk) hat das Advisory GO-2026-4479; die Korrektur gibt es nur in `pion/dtls/v3`, wofür vdk auf `pion/webrtc/v4` umsteigen muss |
 
 ## Offen: braucht Transcoding
 
@@ -57,7 +59,7 @@ nur mit cgo und ffmpeg. Eine Kameraeinstellung nutzen oder ffmpeg/mediamtx
 davorsetzen.
 
 [#80] MP3-Audio · [#101], [#190] AAC-Audio · [#89], [#128] VP8/VP9 für Geräte
-ohne H.264 · [#134], [#194] H.265 · [#189], [#207] niedrigere Auflösung ·
+ohne H.264 · H.265 für Browser ohne H.265 · [#189], [#207] niedrigere Auflösung ·
 [#83] `yuv444p` aus ffmpeg (Browser dekodieren nur 4:2:0; `-pix_fmt yuv420p`
 verwenden) · [#118] Ruckeln mit B-Frames (`-bf 0` verwenden) ·
 [#143], [#246] Geräte, deren H.264-Decoder versagt (Android TV, Exynos).
@@ -68,17 +70,16 @@ Bewusst klein gehalten; [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb)
 deckt die meisten davon ab.
 
 [#104] Zugriffskontrolle pro Kamera (einen Reverse Proxy mit Authentifizierung
-davorsetzen) · [#123] Viewer-Limit · [#106] Aufzeichnung · [#119], [#215],
+davorsetzen) · [#106] Aufzeichnung · [#119], [#215],
 [#217] Schnappschüsse und Einzelbilder · [#150] Datei als Quelle ·
 [#191] reiner RTP-Eingang · [#196] Push zu einem entfernten Server ·
-[#209] Zwei-Wege-Audio · [#208] FPS · [#245] ion-SFU · [#164] mehrere Streams
-auf einer Seite · [#203] Home Assistant.
+[#209] Zwei-Wege-Audio · [#208] FPS · [#245] ion-SFU · [#203] Home Assistant.
 
 ## Kein Fehler dieses Projekts
 
 | Issue | Antwort |
 |---|---|
-| [#99], [#87], [#112], [#162], [#163], [#170], [#173], [#241] | WebRTC braucht einen UDP-Pfad. Über das Internet oder hinter NAT STUN/TURN (`ice_servers`) verwenden, oder `ice_candidates` mit einem offenen Bereich `webrtc_port_min`–`max`. HTTP-Tunnel wie ngrok transportieren nur die Signalisierung |
+| [#99], [#87], [#112], [#173], [#241] | WebRTC braucht einen Pfad zwischen Browser und Server. Über das Internet oder hinter NAT STUN/TURN (`ice_servers`) verwenden, oder `webrtc_port` plus die öffentliche IP in `ice_candidates`. HTTP-Tunnel wie ngrok transportieren nur die Signalisierung |
 | [#111], [#204] | Zugangsdaten gehören in die URL; Sonderzeichen prozentkodieren. Bosch-Kameras brauchen ihre RTSP-Tunnel-URL (`h26x=4`) |
 | [#178] | der Hikvision-Pfad ist `/Streaming/Channels/101`, ohne `ISAPI` |
 | [#200] | der Server hält keinen Puffer; die Verzögerung kommt vom GOP der Kamera (ein Viewer startet an einem Keyframe) und vom Netzwerk |

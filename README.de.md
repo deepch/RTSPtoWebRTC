@@ -3,7 +3,7 @@
 # RTSPtoWebRTC
 
 RTSP-Kameras per WebRTC im Browser ansehen. Ein kleines Go-Binary, kein
-ffmpeg, kein GStreamer, kein Transcoding: H.264 von der Kamera geht
+ffmpeg, kein GStreamer, kein Transcoding: H.264/H.265 von der Kamera geht
 unverändert an den Browser, mit einer Latenz unter einer Sekunde.
 
 > Für HLS, MSE, eine REST-API und weitere Protokolle siehe
@@ -38,17 +38,17 @@ docker run --network host -v $PWD/config.json:/app/config.json rtsptowebrtc
 ```
 
 WebRTC-Medien laufen über UDP-Ports, die zur Laufzeit gewählt werden. Mit
-Docker daher `--network host` verwenden, oder den Bereich mit
-`webrtc_port_min`/`webrtc_port_max` festlegen, ihn veröffentlichen
-(`-p 50000-50100:50000-50100/udp`) und die IP des Hosts in `ice_candidates`
-eintragen.
+Docker daher `--network host` verwenden, oder alle Viewer mit `webrtc_port`
+auf einen Port legen, ihn veröffentlichen
+(`-p 8443:8443/udp -p 8443:8443/tcp`) und die IP des Hosts in
+`ice_candidates` eintragen.
 
 ## Funktionsweise
 
 ```
 camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──WebRTC──▶ browser
                      one RTSP session        one per browser tab
-                     per stream              (vdk webrtcv3 muxer, pion)
+                     per stream              (vdk webrtcv4 muxer, pion)
 ```
 
 (Eine RTSP-Sitzung pro Stream; ein Viewer pro Browser-Tab.)
@@ -57,9 +57,11 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
    Stream hat. Das startet einen On-Demand-Stream und wartet auf seine Codecs
    (bei H.264, bis SPS und PPS bekannt sind).
 2. Der Browser schickt sein SDP-Offer an `POST /stream/receiver/{name}`. Der
-   Server antwortet, meldet einen Viewer für den Stream an und beginnt, Pakete
-   in den WebRTC-Peer zu kopieren.
-3. Ein neuer Viewer beginnt beim nächsten Keyframe. Ein Viewer, der
+   Server antwortet; sobald der Peer verbunden ist, meldet er einen Viewer für
+   den Stream an und beginnt, Pakete in den WebRTC-Peer zu kopieren.
+3. Ein Viewer eines dauerhaft aktiven Streams beginnt beim neuesten Keyframe
+   (der Stream hält seine letzte GOP), daher erscheint das Bild sofort; ein
+   On-Demand-Stream beginnt beim nächsten Keyframe. Ein Viewer, der
    zurückfällt, verliert Pakete und macht beim nächsten Keyframe weiter. So
    zeigt er nie ein kaputtes Bild und bremst nie andere Viewer aus.
 4. Wenn der Browser verschwindet, wird der Peer geschlossen und der Viewer
@@ -72,8 +74,8 @@ Der Code besteht aus drei Paketen:
 | Paket | Aufgabe |
 |---|---|
 | `internal/config` | `config.json`: Einlesen, Standardwerte, Validierung |
-| `internal/stream` | RTSP-Sitzungen (vdk `rtspv2`), Neuverbindungen, Verteilung an die Viewer |
-| `internal/server` | Seiten, Signalisierungs-API, CORS, Pakete → vdk-`webrtcv3`-Muxer |
+| `internal/stream` | RTSP-Sitzungen (vdk `format/rtsp`), Neuverbindungen, Verteilung an die Viewer (vdk `av/pubsub`) |
+| `internal/server` | Seiten, Signalisierungs-API, CORS, Pakete → vdk-`webrtcv4`-Muxer |
 
 `main.go` verbindet sie und kümmert sich um Flags und das Herunterfahren.
 
@@ -87,6 +89,7 @@ Der Code besteht aus drei Paketen:
     "ice_username": "",
     "ice_credential": "",
     "ice_candidates": [],
+    "webrtc_port": 0,
     "webrtc_port_min": 0,
     "webrtc_port_max": 0,
     "cross_origin_domains": []
@@ -96,6 +99,7 @@ Der Code besteht aus drei Paketen:
       "url": "rtsp://user:password@192.168.1.10:554/Streaming/Channels/101",
       "on_demand": true,
       "disable_audio": false,
+      "max_viewers": 0,
       "debug": false
     }
   }
@@ -108,11 +112,13 @@ Der Code besteht aus drei Paketen:
 | `ice_servers` | STUN/TURN-URLs. Sie werden vom Server verwendet **und** an den Player geschickt, ein TURN-Server muss also nur hier eingetragen werden |
 | `ice_username`, `ice_credential` | TURN-Zugangsdaten |
 | `ice_candidates` | öffentliche IPs, die angekündigt werden (Docker-Bridge, Cloud-VM, 1:1-NAT) |
+| `webrtc_port` | ein Port für alle Viewer, UDP und TCP (ICE-TCP für Netze, die UDP blockieren). Der eine Port, der im Router weitergeleitet oder aus Docker veröffentlicht wird. Nicht zusammen mit dem Bereich |
 | `webrtc_port_min`, `webrtc_port_max` | UDP-Portbereich für Medien; beide oder keiner, min < max |
 | `cross_origin_domains` | per CORS erlaubte Origins. Leer: jede Origin, ohne Credentials |
 | `url` | RTSP- oder RTSPS-URL. Sonderzeichen im Passwort prozentkodieren (`@` → `%40`) |
 | `on_demand` | nur mit der Kamera verbinden, solange jemand zuschaut |
 | `disable_audio` | keine Audiospur einrichten |
+| `max_viewers` | gleichzeitig zuschauende Browser, 0 ohne Limit; weitere bekommen 429 |
 | `debug` | den RTSP-Dialog protokollieren |
 
 Unbekannte Schlüssel werden beim Start gemeldet. Ohne Konfigurationsdatei
@@ -124,7 +130,8 @@ startet der Server mit Flags: `-listen :8083 -udp_min 50000 -udp_max 50100
 | Anfrage | Antwort |
 |---|---|
 | `GET /` | Weiterleitung zum Player des ersten Streams |
-| `GET /stream/player/{name}` | Player-Seite |
+| `GET /stream/player/{name}` | Player-Seite; `?embed=1` ist der nackte Player für ein `<iframe>` |
+| `GET /grid` | alle Kameras auf einer Seite; `?streams=a,b` wählt einige aus |
 | `GET /stream/codec/{name}` | `[{"Type":"video"},{"Type":"audio"}]`, ein Eintrag pro abspielbarer Spur |
 | `POST /stream/receiver/{name}` Formularfeld `data` = SDP-Offer in Base64 | SDP-Answer in Base64 |
 | `POST /stream` Formularfelder `url`, `sdp64` | `{"tracks":["video"],"sdp64":"..."}` für eine beliebige RTSP-URL |
@@ -141,17 +148,26 @@ nicht vertrauenswürdigen Netzen erreichbar machen.
 
 ## Einschränkungen
 
-- **Codecs.** Video: H.264. Audio: PCMA (G.711 A-law), PCMU (G.711 µ-law),
-  Opus. H.265, AAC, MP3, MJPEG brauchen Transcoding und werden übersprungen;
+- **Codecs.** Video: H.264, H.265. Audio: PCMA (G.711 A-law), PCMU (G.711
+  µ-law), Opus. AAC, MP3, MJPEG brauchen Transcoding und werden übersprungen;
   ein Stream ohne abspielbare Spur antwortet mit 415. Die Kamera auf H.264
   und G.711 umstellen oder einen Transcoder (mediamtx + ffmpeg) davorsetzen.
+- **MPEG-TS über RTP** (Payload-Typ 33): sein H.264-Video wird abgespielt;
+  andere Spuren im Transportstrom, etwa AAC-Audio, werden verworfen.
+- **H.265 braucht Browser-Unterstützung.** Chrome/Edge (Hardware-Decoder) und
+  Safari spielen H.265 über WebRTC ab; Firefox nicht und bekommt nur Audio,
+  oder einen Fehler, wenn der Stream kein Audio hat. H.264 für alle Browser
+  verwenden.
 - **H.264-Profil.** Browser dekodieren nur 4:2:0; ohne B-Frames kodieren
   (`-profile:v baseline -bf 0 -pix_fmt yuv420p` in ffmpeg).
-- **RTSP nur über TCP.** Server, die nur UDP anbieten, antworten mit
-  `461 Unsupported Transport`.
+- **RTSP-Transport.** Zuerst RTP über die RTSP-Verbindung (TCP); ein Server,
+  der mit `461 Unsupported Transport` antwortet, bekommt RTP über UDP. Dafür
+  muss die Kamera die UDP-Ports des Servers erreichen (gleiches LAN oder kein
+  NAT dazwischen).
 - **Netzwerk.** WebRTC braucht einen UDP-Pfad zwischen Browser und Server.
   Über das Internet, hinter NAT oder in Docker braucht man STUN, oft TURN,
-  oder `ice_candidates` mit einem offenen Portbereich.
+  oder `webrtc_port`, im Router weitergeleitet, plus die öffentliche IP in
+  `ice_candidates`.
 
 [doc/issues.de.md](doc/issues.de.md) listet jedes offene GitHub-Issue und was
 diese Version damit macht, einschließlich dessen, was in
@@ -161,12 +177,11 @@ diese Version damit macht, einschließlich dessen, was in
 
 ```bash
 go test -race -short ./...   # unit tests
-go test ./...                # plus the WebRTC end-to-end test
+go test -race ./...          # plus the WebRTC end-to-end tests
 ```
 
-Der End-to-End-Test lässt einen echten pion-WebRTC-Client gegen den Server
-laufen; er ist von `-race` ausgenommen, weil der vdk-Muxer eigene Data Races
-hat.
+Die End-to-End-Tests lassen einen echten pion-WebRTC-Client gegen den Server
+laufen, auch über den einen `webrtc_port`, UDP und TCP.
 
 ## Lizenz
 

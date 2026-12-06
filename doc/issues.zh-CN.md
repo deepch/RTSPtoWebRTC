@@ -23,11 +23,21 @@
 | [#146], [#180] | 负载高时画面发绿或卡住 | 落后的 viewer 会丢包并在下一个关键帧恢复，而不是解码破损的画面；它也不再拖慢其他 viewer。非常大的帧（#180，5520×2400）仍可能超出浏览器解码器的能力 | `TestSlowViewerResyncsOnKeyFrame` |
 | [#182], [#172] | 应答为空时 `setRemoteDescription` 失败 | 服务器用状态码和文本返回错误，播放器会显示并重试；当 `ice_servers` 指向本地或不可达的 STUN 时，没有互联网的局域网也能工作 | `TestReceiverRejectsBadOffer`, `TestEndToEndWebRTC`（不可达的 STUN） |
 | [#71] | 多个 viewer 时卡顿 | 分发从不阻塞：每个 viewer 有自己的队列。每个 WebRTC 对端仍各自加密一份副本，所以 CPU 占用随 viewer 数增长 | `TestAlwaysOnStreamStartsAndFansOut`, `TestEndToEndWebRTC`（两个客户端） |
-| [#130] | 内存增长 | 对端失败时释放 viewer，由 `POST /stream` 打开的流在空闲时被清除。从未连接上的对端见下文的 vdk 缺口 | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError` |
+| [#130], [#87], [#112], [#99] | 内存增长；从未连接上的对端 | 对端失败时释放 viewer，由 `POST /stream` 打开的流在空闲时被清除，从未连接上的对端由 vdk `webrtcv4` muxer 关闭（连接超时）并释放其 viewer | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError`, `TestForwardStopsWhenPeerLeaves` |
 | [#114], [#176], [#238], [#168], [#192], [#216] | `go run *.go` 失败：旧版 Go、gccgo、`-marm`、`noexec /tmp` | 只需 `go run .`/`go build`，要求 Go 1.25，不使用 cgo（`CGO_ENABLED=0`），先构建再运行二进制文件 | CI 构建 |
 | [#110], [#115], [#223] | Windows、32 位 Windows | `build.cmd` 和 CI 构建 `windows/386` 和 `windows/amd64`。Windows 上的摄像头超时（#115）是防火墙导致的 | CI 交叉编译 |
 | [#113], [#139], [#229] | 在我的页面中嵌入流 | HTTP API 已写入 README，播放器是一个 60 行的脚本，可直接复制 | `TestCodecEndpoint`, `TestReceiverEndpoint` |
 | [#157] | Renovate 配置迁移 | `config:recommended`，更新后执行 `go mod tidy` | — |
+| [#195] | 仅支持 UDP 的服务器返回 `461 Unsupported Transport` | vdk `format/rtsp` 先请求 RTP over TCP，收到 461 后改用 RTP over UDP | vdk `TestUDPAfter461` |
+| [#116] | `Stream Exit Rtsp Disconnect` 没有原因 | 日志会说明摄像头会话结束的原因（EOF、超时、SETUP 状态、收不到 RTP over UDP） | `TestSilentSourceReconnects` |
+| [#86] | 5 ms/10 ms 帧的 Opus 声音失真 | RTP 时间戳取自摄像头的包时间，而不是固定的 20 ms；音频不再经过 H.264 NAL 分割 | vdk `TestEndToEndTiming`, `TestAudioPassesThrough` |
+| [#134], [#194], [#202] | H.265 摄像头 | H.265 发给支持它的浏览器（硬件解码的 Chrome/Edge、Safari）；其他浏览器只收到音频轨，没有音频时返回 415 | vdk `TestH265EndToEnd`, `TestH265NotOfferedIsSkipped` |
+| [#182] | 无法关闭 STUN；ICE 收集要 10 秒 | 没有默认 STUN 服务器；收集时间有上限（1 秒），不可达的 STUN 不会拖慢应答 | vdk `TestAnswerDoesNotWaitForDeadSTUN` |
+| [#162], [#163], [#170] | 局域网可用，互联网不行 | `webrtc_port` 让所有对端使用同一个 UDP 和 TCP 端口（UDP 被封时用 ICE-TCP）：只需转发这一个端口，并把公网 IP 填入 `ice_candidates` | `TestEndToEndSinglePort` |
+| [#123] | 限制每路流的观看人数 | `max_viewers`；超出的观看者收到 429 | `TestMaxViewers` |
+| [#164] | 一个页面显示多路流 | `/grid` 显示所有摄像头；`/stream/player/{name}?embed=1` 是用于 `<iframe>` 的纯播放器 | `TestPages` |
+| [#103] | MPEG-TS over RTP（payload 33） | vdk `format/rtsp` 解复用传输流并播放其中的 H.264 视频；其中的其他轨道被丢弃 | vdk `TestMP2T` |
+| — | `pion/dtls/v2` 安全公告 GO-2026-4479 | vdk `webrtcv4` 使用基于 `pion/dtls/v3` 的 `pion/webrtc/v4` | — |
 
 ## 保持未关闭：vdk 中缺少
 
@@ -35,15 +45,7 @@
 
 | Issue | vdk 缺少什么 |
 |---|---|
-| [#195] | `rtspv2` 只支持基于 TCP 的 RTP（interleaved）。只提供 UDP 的服务器返回 `461 Unsupported Transport` |
-| [#116] | `rtspv2` 报告 `SignalStreamRTPStop` 时不带原因；服务器 1 秒后重连，但无法说明摄像头为何关闭连接 |
 | [#126] | 关键帧仅通过 IDR NAL 单元识别；使用帧内刷新（I-slice，无 IDR）的流在浏览器中永远无法开始播放 |
-| [#86] | `rtspv2` 给每个 Opus 包固定 20 ms 的时长，因此 5 ms 和 10 ms 的帧听起来是乱的；G.711 负载会经过 H.264 NAL 分割器（`SplitNALUs`），恰好像起始码的音频可能被切断 |
-| [#103] | `rtspv2` 不支持基于 RTP 的 MPEG-TS（payload 33）。报告中的 panic 发生在旧的 `format/rtsp` 中，本项目未使用 |
-| [#134], [#194], [#202] | `webrtcv3` 没有 H.265 轨道。现在部分平台的浏览器可以通过 WebRTC 解码 H.265，但 muxer 只添加 H.264 |
-| [#130], [#87], [#112], [#99] | `webrtcv3` muxer 不暴露 ICE 状态或 "done" 通道。从未连接上的对端会一直占用其 viewer，直到流停止发送；只有断开连接的对端会被立即释放 |
-| [#182] | `ice_servers` 为空时，muxer 会自行添加 `stun.l.google.com`，并为 ICE 收集等待 10 秒。无法关闭 STUN |
-| — | `pion/dtls/v2`（经由 vdk 中的 `pion/webrtc/v3`）存在安全公告 GO-2026-4479；修复只存在于 `pion/dtls/v3` 中，而这需要 vdk 升级到 `pion/webrtc/v4` |
 
 ## 保持未关闭：需要转码
 
@@ -52,7 +54,7 @@
 Go 中只能借助 cgo 和 ffmpeg 实现。请调整摄像头设置，或在前面放置 ffmpeg/mediamtx。
 
 [#80] MP3 音频 · [#101], [#190] AAC 音频 · [#89], [#128] 为不支持 H.264 的设备
-提供 VP8/VP9 · [#134], [#194] H.265 · [#189], [#207] 更低分辨率 · [#83] ffmpeg
+提供 VP8/VP9 · 面向不支持 H.265 的浏览器的 H.265 · [#189], [#207] 更低分辨率 · [#83] ffmpeg
 输出的 `yuv444p`（浏览器只解码 4:2:0；请使用 `-pix_fmt yuv420p`）· [#118] B 帧
 导致卡顿（请使用 `-bf 0`）· [#143], [#246] H.264 解码器出错的设备（Android TV、
 Exynos）。
@@ -62,16 +64,15 @@ Exynos）。
 本项目有意保持精简；[RTSPtoWeb](https://github.com/deepch/RTSPtoWeb) 涵盖了其中
 大部分功能。
 
-[#104] 按摄像头的访问控制（在前面放一个带认证的反向代理）· [#123] viewer 数量
-限制 · [#106] 录制 · [#119], [#215], [#217] 快照和帧 · [#150] 以文件作为源 ·
+[#104] 按摄像头的访问控制（在前面放一个带认证的反向代理）· [#106] 录制 · [#119], [#215], [#217] 快照和帧 · [#150] 以文件作为源 ·
 [#191] 纯 RTP 输入 · [#196] 推送到远程服务器 · [#209] 双向音频 · [#208] FPS ·
-[#245] ion-SFU · [#164] 一个页面显示多个流 · [#203] Home Assistant。
+[#245] ion-SFU · [#203] Home Assistant。
 
 ## 不属于本项目的 bug
 
 | Issue | 回答 |
 |---|---|
-| [#99], [#87], [#112], [#162], [#163], [#170], [#173], [#241] | WebRTC 需要 UDP 通路。在互联网上或 NAT 之后，请使用 STUN/TURN（`ice_servers`），或使用 `ice_candidates` 并开放 `webrtc_port_min`–`max` 端口范围。ngrok 之类的 HTTP 隧道只承载信令 |
+| [#99], [#87], [#112], [#173], [#241] | WebRTC 需要浏览器和服务器之间的通路。在互联网上或 NAT 之后，请使用 STUN/TURN（`ice_servers`），或使用 `webrtc_port` 并把公网 IP 填入 `ice_candidates`。ngrok 之类的 HTTP 隧道只承载信令 |
 | [#111], [#204] | 凭据放在 URL 中；特殊字符需要百分号编码。Bosch 摄像头需要使用其 RTSP 隧道 URL（`h26x=4`） |
 | [#178] | Hikvision 的路径是 `/Streaming/Channels/101`，不带 `ISAPI` |
 | [#200] | 服务器不保留缓冲；延迟来自摄像头的 GOP（viewer 从关键帧开始）和网络 |

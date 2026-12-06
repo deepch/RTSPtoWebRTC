@@ -25,11 +25,21 @@ grupo.
 | [#146], [#180] | imagen verde o congelada bajo carga | un viewer que se queda atrás descarta paquetes y se reanuda en el siguiente fotograma clave en lugar de decodificar una imagen rota; ya no ralentiza a otros viewers. Los fotogramas muy grandes (#180, 5520×2400) aún pueden ser demasiado para el decodificador del navegador | `TestSlowViewerResyncsOnKeyFrame` |
 | [#182], [#172] | `setRemoteDescription` falla con una respuesta vacía | el servidor responde los errores con código de estado y texto, el reproductor los muestra y reintenta; una LAN sin Internet funciona cuando `ice_servers` apunta a un STUN local o inalcanzable | `TestReceiverRejectsBadOffer`, `TestEndToEndWebRTC` (STUN inalcanzable) |
 | [#71] | congelaciones con varios viewers | el reparto nunca bloquea: cada viewer tiene su propia cola. Cada peer WebRTC sigue cifrando su propia copia, así que el uso de CPU crece con los viewers | `TestAlwaysOnStreamStartsAndFansOut`, `TestEndToEndWebRTC` (dos clientes) |
-| [#130] | la memoria crece | los viewers se liberan cuando el peer falla, los streams abiertos con `POST /stream` se olvidan cuando quedan inactivos. Para los peers que nunca conectan, ver la carencia de vdk más abajo | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError` |
+| [#130], [#87], [#112], [#99] | la memoria crece; peers que nunca conectan | los viewers se liberan cuando el peer falla, los streams abiertos con `POST /stream` se olvidan cuando quedan inactivos, y un peer que nunca conecta lo cierra el muxer vdk `webrtcv4` (timeout de conexión) y libera su viewer | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError`, `TestForwardStopsWhenPeerLeaves` |
 | [#114], [#176], [#238], [#168], [#192], [#216] | `go run *.go` falla: Go antiguo, gccgo, `-marm`, `noexec /tmp` | un único `go run .`/`go build`, Go 1.25 obligatorio, sin cgo (`CGO_ENABLED=0`), compilar y luego ejecutar el binario | compilaciones en CI |
 | [#110], [#115], [#223] | Windows, Windows de 32 bits | `build.cmd` y la CI compilan `windows/386` y `windows/amd64`. Un timeout de la cámara en Windows (#115) es el firewall | compilación cruzada en CI |
 | [#113], [#139], [#229] | incrustar un stream en mi página | API HTTP documentada en el README, el reproductor es un script de 60 líneas para copiar | `TestCodecEndpoint`, `TestReceiverEndpoint` |
 | [#157] | migración de la configuración de Renovate | `config:recommended`, `go mod tidy` tras las actualizaciones | — |
+| [#195] | `461 Unsupported Transport` de servidores solo UDP | vdk `format/rtsp` pide RTP sobre TCP y pasa a RTP sobre UDP ante un 461 | vdk `TestUDPAfter461` |
+| [#116] | `Stream Exit Rtsp Disconnect` sin motivo | el log dice por qué terminó la sesión con la cámara (EOF, timeout, estado de SETUP, sin RTP sobre UDP) | `TestSilentSourceReconnects` |
+| [#86] | Opus distorsionado con tramas de 5 ms/10 ms | las marcas de tiempo RTP salen de los tiempos de paquete de la cámara, no de 20 ms fijos; el audio ya no pasa por el separador de NAL de H.264 | vdk `TestEndToEndTiming`, `TestAudioPassesThrough` |
+| [#134], [#194], [#202] | cámaras H.265 | el H.265 va a los navegadores que lo ofrecen (Chrome/Edge con decodificación por hardware, Safari); los demás reciben solo la pista de audio, o 415 sin audio | vdk `TestH265EndToEnd`, `TestH265NotOfferedIsSkipped` |
+| [#182] | no se puede desactivar STUN; 10 s de recopilación ICE | sin servidor STUN por defecto; la recopilación está acotada (1 s), un STUN inalcanzable no retrasa la respuesta | vdk `TestAnswerDoesNotWaitForDeadSTUN` |
+| [#162], [#163], [#170] | funciona en la LAN, no por Internet | `webrtc_port` pone todos los peers en un puerto UDP y TCP (ICE-TCP donde UDP está bloqueado): redirige ese único puerto y pon la IP pública en `ice_candidates` | `TestEndToEndSinglePort` |
+| [#123] | limitar los viewers por stream | `max_viewers`; los viewers de más reciben 429 | `TestMaxViewers` |
+| [#164] | varios streams en una página | `/grid` muestra todas las cámaras; `/stream/player/{name}?embed=1` es el reproductor desnudo para un `<iframe>` | `TestPages` |
+| [#103] | MPEG-TS sobre RTP (payload 33) | vdk `format/rtsp` demultiplexa el transport stream y reproduce su vídeo H.264; las demás pistas se descartan | vdk `TestMP2T` |
+| — | aviso GO-2026-4479 de `pion/dtls/v2` | vdk `webrtcv4` usa `pion/webrtc/v4` con `pion/dtls/v3` | — |
 
 ## Abiertas: falta en vdk
 
@@ -38,15 +48,7 @@ no modifica.
 
 | Issue | Qué le falta a vdk |
 |---|---|
-| [#195] | `rtspv2` solo hace RTP sobre TCP (interleaved). Los servidores que solo ofrecen UDP responden `461 Unsupported Transport` |
-| [#116] | `rtspv2` informa `SignalStreamRTPStop` sin motivo; el servidor reconecta tras 1 s, pero no puede decir por qué la cámara cerró |
 | [#126] | los fotogramas clave se detectan solo por unidades NAL IDR; los streams con intra refresh (I-slices, sin IDR) nunca arrancan en el navegador |
-| [#86] | `rtspv2` asigna a cada paquete Opus una duración fija de 20 ms, así que los fotogramas de 5 ms y 10 ms suenan distorsionados; las cargas G.711 pasan por el separador de NAL de H.264 (`SplitNALUs`), que puede cortar audio que casualmente parezca un código de inicio |
-| [#103] | `rtspv2` no tiene MPEG-TS sobre RTP (payload 33). El panic del informe está en el antiguo `format/rtsp`, que aquí no se usa |
-| [#134], [#194], [#202] | `webrtcv3` no tiene pista H.265. Los navegadores ya decodifican H.265 sobre WebRTC en algunas plataformas, pero el muxer solo añade H.264 |
-| [#130], [#87], [#112], [#99] | el muxer `webrtcv3` no expone el estado ICE ni un canal "done". Un peer que nunca conecta conserva su viewer hasta que el stream deja de enviar; solo un peer que se desconecta se libera de inmediato |
-| [#182] | con `ice_servers` vacío el muxer añade `stun.l.google.com` por su cuenta y espera 10 s a la recopilación ICE. No hay forma de desactivar STUN |
-| — | `pion/dtls/v2` (a través de `pion/webrtc/v3` en vdk) tiene el aviso GO-2026-4479; la corrección solo existe en `pion/dtls/v3`, que requiere vdk sobre `pion/webrtc/v4` |
 
 ## Abiertas: necesitan transcodificación
 
@@ -57,7 +59,7 @@ un codificador, en Go solo con cgo y ffmpeg. Usa un ajuste de la cámara o pon
 ffmpeg/mediamtx delante.
 
 [#80] audio MP3 · [#101], [#190] audio AAC · [#89], [#128] VP8/VP9 para
-dispositivos sin H.264 · [#134], [#194] H.265 · [#189], [#207] resolución más
+dispositivos sin H.264 · H.265 para navegadores sin H.265 · [#189], [#207] resolución más
 baja · [#83] `yuv444p` desde ffmpeg (los navegadores solo decodifican 4:2:0;
 usa `-pix_fmt yuv420p`) · [#118] tirones con B-frames (usa `-bf 0`) ·
 [#143], [#246] dispositivos cuyo decodificador H.264 falla (Android TV, Exynos).
@@ -68,17 +70,17 @@ Se mantiene pequeño a propósito; [RTSPtoWeb](https://github.com/deepch/RTSPtoW
 cubre la mayoría.
 
 [#104] control de acceso por cámara (pon delante un proxy inverso con
-autenticación) · [#123] límite de viewers · [#106] grabación · [#119], [#215],
+autenticación) · [#106] grabación · [#119], [#215],
 [#217] capturas y fotogramas · [#150] archivo como fuente · [#191] entrada RTP
 simple · [#196] enviar a un servidor remoto · [#209] audio bidireccional ·
-[#208] FPS · [#245] ion-SFU · [#164] varios streams en una página ·
+[#208] FPS · [#245] ion-SFU · 
 [#203] Home Assistant.
 
 ## No es un fallo de este proyecto
 
 | Issue | Respuesta |
 |---|---|
-| [#99], [#87], [#112], [#162], [#163], [#170], [#173], [#241] | WebRTC necesita una ruta UDP. A través de Internet o detrás de NAT usa STUN/TURN (`ice_servers`), o `ice_candidates` con un rango `webrtc_port_min`–`max` abierto. Los túneles HTTP como ngrok solo transportan la señalización |
+| [#99], [#87], [#112], [#173], [#241] | WebRTC necesita una ruta entre el navegador y el servidor. A través de Internet o detrás de NAT usa STUN/TURN (`ice_servers`), o `webrtc_port` más la IP pública en `ice_candidates`. Los túneles HTTP como ngrok solo transportan la señalización |
 | [#111], [#204] | las credenciales van en la URL; codifica con porcentaje los caracteres especiales. Las cámaras Bosch necesitan su URL de túnel RTSP (`h26x=4`) |
 | [#178] | la ruta de Hikvision es `/Streaming/Channels/101`, sin `ISAPI` |
 | [#200] | el servidor no guarda búfer; el retardo viene del GOP de la cámara (un viewer empieza en un fotograma clave) y de la red |
