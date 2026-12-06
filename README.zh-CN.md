@@ -8,7 +8,13 @@
 > 如需 HLS、MSE、REST API 和更多协议，请参阅
 > [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb)。
 
-![player](doc/demo4.png)
+<p align="center">
+  <img src="doc/img/desktop-player.jpg" alt="Player in a desktop browser" width="74%">
+  &nbsp;
+  <img src="doc/img/mobile-player.jpg" alt="Player on a phone" width="22%">
+</p>
+
+完整文档（英文）：[使用指南](doc/guide.md) · [架构](doc/architecture.md) · [HTTP API](doc/api.md)
 
 ## 快速开始
 

@@ -9,7 +9,11 @@ Go, без ffmpeg, без GStreamer и без перекодирования: H.
 > HLS, MSE, REST API и другие протоколы есть в
 > [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb).
 
-![player](doc/demo4.png)
+<p align="center">
+  <img src="doc/img/desktop-player.jpg" alt="Player in a desktop browser" width="74%">
+  &nbsp;
+  <img src="doc/img/mobile-player.jpg" alt="Player on a phone" width="22%">
+</p>
 
 ## Быстрый старт
 

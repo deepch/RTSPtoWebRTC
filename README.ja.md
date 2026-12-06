@@ -9,7 +9,13 @@ ffmpeg も GStreamer も不要で、トランスコードもしません。カ�
 > HLS、MSE、REST API やその他のプロトコルについては
 > [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb) を参照してください。
 
-![player](doc/demo4.png)
+<p align="center">
+  <img src="doc/img/desktop-player.jpg" alt="Player in a desktop browser" width="74%">
+  &nbsp;
+  <img src="doc/img/mobile-player.jpg" alt="Player on a phone" width="22%">
+</p>
+
+詳しいドキュメント（英語）：[ガイド](doc/guide.md) · [アーキテクチャ](doc/architecture.md) · [HTTP API](doc/api.md)
 
 ## クイックスタート
 
