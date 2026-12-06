@@ -9,7 +9,13 @@ unverändert an den Browser, mit einer Latenz unter einer Sekunde.
 > Für HLS, MSE, eine REST-API und weitere Protokolle siehe
 > [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb).
 
-![player](doc/demo4.png)
+<p align="center">
+  <img src="doc/img/desktop-player.jpg" alt="Player in a desktop browser" width="74%">
+  &nbsp;
+  <img src="doc/img/mobile-player.jpg" alt="Player on a phone" width="22%">
+</p>
+
+Ausführliche Dokumentation (Englisch): [Anleitung](doc/guide.md) · [Architektur](doc/architecture.md) · [HTTP-API](doc/api.md)
 
 ## Schnellstart
 

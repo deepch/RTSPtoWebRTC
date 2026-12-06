@@ -9,7 +9,25 @@ with sub-second latency.
 > For HLS, MSE, a REST API and more protocols see
 > [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb).
 
-![player](doc/demo4.png)
+<p align="center">
+  <img src="doc/img/desktop-player.jpg" alt="Player in a desktop browser" width="74%">
+  &nbsp;
+  <img src="doc/img/mobile-player.jpg" alt="Player on a phone" width="22%">
+</p>
+
+- **Instant start.** Always-on cameras keep their last GOP, so a new
+  viewer gets a picture in a fraction of a second.
+- **H.264 and H.265** video, **G.711 and Opus** audio, passed through
+  without transcoding. RTSP over TCP, UDP or TLS, MPEG-TS over RTP.
+- **One port for the internet.** `webrtc_port` puts all media on one UDP
+  and TCP port; TURN for the strictest networks.
+- **Grid, embed, mobile.** All cameras on one page, a bare player for
+  iframes, a layout that works on phones.
+- **Small.** One static binary with the UI inside, no cgo, no ffmpeg.
+
+| Guide | Architecture | API |
+|---|---|---|
+| [install, network recipes, UI, embedding, troubleshooting](doc/guide.md) | [diagrams of the data flow, lifecycle and timeouts](doc/architecture.md) | [signalling endpoints with examples](doc/api.md) |
 
 ## Quick start
 
@@ -44,10 +62,12 @@ it (`-p 8443:8443/udp -p 8443:8443/tcp`) and put the host's IP into
 
 ## How it works
 
-```
-camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──WebRTC──▶ browser
-                     one RTSP session        one per browser tab
-                     per stream              (vdk webrtcv4 muxer, pion)
+```mermaid
+flowchart LR
+    cam["camera"] -- "RTSP" --> hub["stream.Hub<br/>one session per camera"]
+    hub --> gop[("GOP cache")]
+    gop --> p1["WebRTC peer"] -- "SRTP" --> b1["browser"]
+    gop --> p2["WebRTC peer"] -- "SRTP" --> b2["browser"]
 ```
 
 1. The player page asks `GET /stream/codec/{name}` which tracks the stream
@@ -64,6 +84,9 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 4. When the browser goes away the peer is closed and the viewer released.
    An on-demand stream disconnects from the camera when it has had no
    viewers for 20 s; an always-on stream reconnects forever.
+
+[doc/architecture.md](doc/architecture.md) has the sequence, lifecycle and
+network diagrams.
 
 The code is three packages:
 
@@ -111,7 +134,7 @@ The code is three packages:
 | `webrtc_port` | one port for every viewer, UDP and TCP (ICE-TCP, for networks that block UDP). The one port to forward on a router or publish from Docker. Not together with the range |
 | `webrtc_port_min`, `webrtc_port_max` | UDP port range for media, both or none, min < max |
 | `cross_origin_domains` | origins allowed by CORS. Empty: any origin, without credentials |
-| `url` | RTSP or RTSPS URL. Percent-encode special characters in the password (`@` → `%40`) |
+| `url` | `rtsp://` or `rtsps://` URL (the RTSPS certificate must be valid). Percent-encode special characters in the password (`@` → `%40`). Vendor URLs: [guide](doc/guide.md#camera-urls) |
 | `on_demand` | connect to the camera only while somebody watches |
 | `disable_audio` | do not set up the audio track |
 | `max_viewers` | browsers watching at once, 0 for no limit; more get 429 |
@@ -128,6 +151,8 @@ starts with flags: `-listen :8083 -udp_min 50000 -udp_max 50100
 | `GET /` | redirect to the first stream's player |
 | `GET /stream/player/{name}` | player page; `?embed=1` is the bare player for an `<iframe>` |
 | `GET /grid` | every camera on one page; `?streams=a,b` picks some |
+
+Details, error codes and a browser example: [doc/api.md](doc/api.md).
 | `GET /stream/codec/{name}` | `[{"Type":"video"},{"Type":"audio"}]`, one entry per playable track |
 | `POST /stream/receiver/{name}` form `data` = base64 SDP offer | base64 SDP answer |
 | `POST /stream` form `url`, `sdp64` | `{"tracks":["video"],"sdp64":"..."}` for any RTSP URL |
