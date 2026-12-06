@@ -3,7 +3,7 @@
 # RTSPtoWebRTC
 
 通过 WebRTC 在浏览器中观看 RTSP 摄像头。一个小巧的 Go 二进制文件，无需 ffmpeg，
-无需 GStreamer，不做转码：摄像头的 H.264 原样送到浏览器，延迟低于一秒。
+无需 GStreamer，不做转码：摄像头的 H.264/H.265 原样送到浏览器，延迟低于一秒。
 
 > 如需 HLS、MSE、REST API 和更多协议，请参阅
 > [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb)。
@@ -37,8 +37,8 @@ docker run --network host -v $PWD/config.json:/app/config.json rtsptowebrtc
 ```
 
 WebRTC 媒体通过运行时选定的 UDP 端口传输，因此在 Docker 中请使用
-`--network host`，或者用 `webrtc_port_min`/`webrtc_port_max` 固定端口范围，
-将其发布出去（`-p 50000-50100:50000-50100/udp`），并把宿主机的 IP 填入
+`--network host`，或者用 `webrtc_port` 让所有 viewer 共用一个端口，
+将其发布出去（`-p 8443:8443/udp -p 8443:8443/tcp`），并把宿主机的 IP 填入
 `ice_candidates`。
 
 ## 工作原理
@@ -46,16 +46,17 @@ WebRTC 媒体通过运行时选定的 UDP 端口传输，因此在 Docker 中请
 ```
 camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──WebRTC──▶ browser
                      one RTSP session        one per browser tab
-                     per stream              (vdk webrtcv3 muxer, pion)
+                     per stream              (vdk webrtcv4 muxer, pion)
 ```
 
 （每个流一个 RTSP 会话；每个浏览器标签页一个 viewer。）
 
 1. 播放页面请求 `GET /stream/codec/{name}`，询问该流有哪些轨道。这会启动按需
    流并等待其编解码器信息（对于 H.264，等到 SPS 和 PPS 已知）。
-2. 浏览器把 SDP offer 发送到 `POST /stream/receiver/{name}`。服务器返回应答，
-   为该流订阅一个 viewer，并开始把数据包复制到 WebRTC 对端。
-3. 新的 viewer 从下一个关键帧开始播放。落后的 viewer 会丢包并在下一个关键帧
+2. 浏览器把 SDP offer 发送到 `POST /stream/receiver/{name}`。服务器返回应答；
+   对端连接后，为该流订阅一个 viewer，并开始把数据包复制到 WebRTC 对端。
+3. 常开流的 viewer 从最新的关键帧开始（流会保留最近一个 GOP），因此画面立即
+   出现；按需流从下一个关键帧开始。落后的 viewer 会丢包并在下一个关键帧
    处恢复，因此它永远不会显示破损的画面，也不会拖慢其他 viewer。
 4. 浏览器离开后，对端被关闭，viewer 被释放。按需流在 20 秒内没有任何 viewer
    时断开与摄像头的连接；常开流会无限重连。
@@ -65,8 +66,8 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 | 包 | 职责 |
 |---|---|
 | `internal/config` | `config.json`：解析、默认值、校验 |
-| `internal/stream` | RTSP 会话（vdk `rtspv2`）、重连、向 viewer 分发 |
-| `internal/server` | 页面、信令 API、CORS、数据包 → vdk `webrtcv3` muxer |
+| `internal/stream` | RTSP 会话（vdk `format/rtsp`）、重连、向 viewer 分发（vdk `av/pubsub`） |
+| `internal/server` | 页面、信令 API、CORS、数据包 → vdk `webrtcv4` muxer |
 
 `main.go` 把它们连接在一起，并处理命令行参数和关闭流程。
 
@@ -80,6 +81,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
     "ice_username": "",
     "ice_credential": "",
     "ice_candidates": [],
+    "webrtc_port": 0,
     "webrtc_port_min": 0,
     "webrtc_port_max": 0,
     "cross_origin_domains": []
@@ -89,6 +91,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
       "url": "rtsp://user:password@192.168.1.10:554/Streaming/Channels/101",
       "on_demand": true,
       "disable_audio": false,
+      "max_viewers": 0,
       "debug": false
     }
   }
@@ -101,11 +104,13 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 | `ice_servers` | STUN/TURN URL。服务器会使用它们，**并且**会发送给播放器，因此 TURN 服务器只需在这里设置 |
 | `ice_username`, `ice_credential` | TURN 凭据 |
 | `ice_candidates` | 要通告的公网 IP（Docker bridge、云虚拟机、1:1 NAT） |
+| `webrtc_port` | 所有 viewer 共用的一个端口，UDP 和 TCP（为封锁 UDP 的网络提供 ICE-TCP）。路由器上转发或 Docker 发布的只有这一个端口。不能与端口范围同时使用 |
 | `webrtc_port_min`, `webrtc_port_max` | 媒体使用的 UDP 端口范围，要么都设置要么都不设置，且 min < max |
 | `cross_origin_domains` | CORS 允许的来源。为空：允许任意来源，但不带凭据 |
 | `url` | RTSP 或 RTSPS URL。密码中的特殊字符需要百分号编码（`@` → `%40`） |
 | `on_demand` | 仅在有人观看时连接摄像头 |
 | `disable_audio` | 不建立音频轨道 |
+| `max_viewers` | 同时观看的浏览器数，0 表示不限；超出的收到 429 |
 | `debug` | 记录 RTSP 对话日志 |
 
 未知的键会在启动时报告。没有配置文件时，服务器使用命令行参数启动：
@@ -117,7 +122,8 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 | 请求 | 应答 |
 |---|---|
 | `GET /` | 重定向到第一个流的播放页面 |
-| `GET /stream/player/{name}` | 播放页面 |
+| `GET /stream/player/{name}` | 播放页面；`?embed=1` 是用于 `<iframe>` 的纯播放器 |
+| `GET /grid` | 在一个页面上显示所有摄像头；`?streams=a,b` 选择其中几个 |
 | `GET /stream/codec/{name}` | `[{"Type":"video"},{"Type":"audio"}]`，每个可播放轨道一项 |
 | `POST /stream/receiver/{name}` 表单 `data` = base64 编码的 SDP offer | base64 编码的 SDP answer |
 | `POST /stream` 表单 `url`, `sdp64` | 对任意 RTSP URL 返回 `{"tracks":["video"],"sdp64":"..."}` |
@@ -132,16 +138,22 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 
 ## 限制
 
-- **编解码器。** 视频：H.264。音频：PCMA（G.711 A-law）、PCMU（G.711 µ-law）、
-  Opus。H.265、AAC、MP3、MJPEG 需要转码，会被跳过；没有可播放轨道的流返回
+- **编解码器。** 视频：H.264、H.265。音频：PCMA（G.711 A-law）、PCMU（G.711
+  µ-law）、Opus。AAC、MP3、MJPEG 需要转码，会被跳过；没有可播放轨道的流返回
   415。请把摄像头切换到 H.264 和 G.711，或在前面加一个转码器（mediamtx + ffmpeg）。
+- **MPEG-TS over RTP**（payload 类型 33）：播放其中的 H.264 视频；传输流中的
+  其他轨道（例如 AAC 音频）会被丢弃。
+- **H.265 需要浏览器支持。** Chrome/Edge（硬件解码器）和 Safari 可以通过 WebRTC
+  播放 H.265；Firefox 不行，只能收到音频，流中没有音频时则报错。要兼容所有浏览器
+  请使用 H.264。
 - **H.264 profile。** 浏览器只解码 4:2:0；编码时不要使用 B 帧
   （ffmpeg 中使用 `-profile:v baseline -bf 0 -pix_fmt yuv420p`）。
-- **仅支持基于 TCP 的 RTSP。** 只提供 UDP 的服务器会返回
-  `461 Unsupported Transport`。
+- **RTSP 传输。** 首先通过 RTSP 连接（TCP）传输 RTP；返回
+  `461 Unsupported Transport` 的服务器改用 RTP over UDP，这要求摄像头能访问
+  服务器的 UDP 端口（同一局域网或中间没有 NAT）。
 - **网络。** WebRTC 需要浏览器与服务器之间有 UDP 通路。在互联网上、NAT 之后
-  或 Docker 中，你需要 STUN，通常还需要 TURN，或者使用 `ice_candidates` 并开放
-  端口范围。
+  或 Docker 中，你需要 STUN，通常还需要 TURN，或者在路由器上转发 `webrtc_port`
+  并把公网 IP 填入 `ice_candidates`。
 
 [doc/issues.zh-CN.md](doc/issues.zh-CN.md) 列出了所有未关闭的 GitHub issue，
 以及此版本对它们的处理，包括 [vdk](https://github.com/deepch/vdk) 中缺少的功能。
@@ -150,11 +162,11 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 
 ```bash
 go test -race -short ./...   # unit tests
-go test ./...                # plus the WebRTC end-to-end test
+go test -race ./...          # plus the WebRTC end-to-end tests
 ```
 
-端到端测试使用真实的 pion WebRTC 客户端访问服务器；它不在 `-race` 下运行，
-因为 vdk muxer 本身存在数据竞争。
+端到端测试使用真实的 pion WebRTC 客户端访问服务器，也包括通过单个
+`webrtc_port`（UDP 和 TCP）的情况。
 
 ## 许可证
 

@@ -147,6 +147,8 @@ untrusted networks.
   µ-law), Opus. AAC, MP3, MJPEG need transcoding and are skipped; a stream
   without a playable track answers 415. Switch the camera to H.264 and
   G.711, or put a transcoder (mediamtx + ffmpeg) in front.
+- **MPEG-TS over RTP** (payload type 33): its H.264 video is played; other
+  tracks inside the transport stream, such as AAC audio, are dropped.
 - **H.265 needs browser support.** Chrome/Edge (hardware decoder) and
   Safari play H.265 over WebRTC; Firefox does not and gets audio only, or
   an error if the stream has no audio. Use H.264 for every browser.

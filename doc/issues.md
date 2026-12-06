@@ -37,6 +37,7 @@ problems and appear in more than one group.
 | [#162], [#163], [#170] | works on the LAN, not over the internet | `webrtc_port` puts every peer on one UDP and TCP port (ICE-TCP where UDP is blocked): forward that one port and put the public IP in `ice_candidates` | `TestEndToEndSinglePort` |
 | [#123] | limit viewers per stream | `max_viewers`; more viewers get 429 | `TestMaxViewers` |
 | [#164] | several streams on one page | `/grid` shows every camera; `/stream/player/{name}?embed=1` is the bare player for an `<iframe>` | `TestPages` |
+| [#103] | MPEG-TS over RTP (payload 33) | vdk `format/rtsp` demuxes the transport stream and plays its H.264 video; other tracks in it are dropped | vdk `TestMP2T` |
 | — | `pion/dtls/v2` advisory GO-2026-4479 | vdk `webrtcv4` uses `pion/webrtc/v4` with `pion/dtls/v3` | — |
 
 ## Left open: missing in vdk
@@ -47,7 +48,6 @@ project does not modify.
 | Issue | What vdk is missing |
 |---|---|
 | [#126] | key frames are detected by IDR NAL units only; streams with intra refresh (I-slices, no IDR) never start in the browser |
-| [#103] | no MPEG-TS over RTP (payload 33) |
 
 ## Left open: needs transcoding
 

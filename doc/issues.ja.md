@@ -24,11 +24,21 @@
 | [#146], [#180] | 負荷時に映像が緑色になる・固まる | 遅れた viewer は壊れた映像をデコードせず、パケットを破棄して次のキーフレームから再開する。他の viewer を遅くすることもなくなった。非常に大きなフレーム（#180、5520×2400）はブラウザのデコーダーには依然として重すぎる場合がある | `TestSlowViewerResyncsOnKeyFrame` |
 | [#182], [#172] | 空の応答で `setRemoteDescription` が失敗する | サーバーはエラーをステータスコードとテキストで返し、プレーヤーはそれを表示して再試行する。`ice_servers` がローカルまたは到達不能な STUN を指していれば、インターネットのない LAN でも動作する | `TestReceiverRejectsBadOffer`, `TestEndToEndWebRTC`（到達不能な STUN） |
 | [#71] | 複数の viewer で固まる | 配信は決してブロックしない：viewer ごとに専用のキューがある。各 WebRTC ピアはそれぞれ自分のコピーを暗号化するので、CPU 使用量は viewer 数に比例して増える | `TestAlwaysOnStreamStartsAndFansOut`, `TestEndToEndWebRTC`（クライアント 2 つ） |
-| [#130] | メモリが増え続ける | ピアが失敗すると viewer を解放し、`POST /stream` で開いたストリームはアイドル時に破棄する。接続に至らないピアについては後述の vdk の不足を参照 | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError` |
+| [#130], [#87], [#112], [#99] | メモリが増え続ける；接続に至らないピア | ピアが失敗すると viewer を解放し、`POST /stream` で開いたストリームはアイドル時に破棄する。接続に至らないピアは vdk `webrtcv4` マクサーが閉じ（接続タイムアウト）、その viewer を解放する | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError`, `TestForwardStopsWhenPeerLeaves` |
 | [#114], [#176], [#238], [#168], [#192], [#216] | `go run *.go` が失敗する：古い Go、gccgo、`-marm`、`noexec /tmp` | `go run .`/`go build` ひとつで済み、Go 1.25 必須、cgo なし（`CGO_ENABLED=0`）、ビルドしてからバイナリを実行 | CI ビルド |
 | [#110], [#115], [#223] | Windows、32 ビット Windows | `build.cmd` と CI で `windows/386` と `windows/amd64` をビルド。Windows でのカメラのタイムアウト（#115）はファイアウォールが原因 | CI クロスコンパイル |
 | [#113], [#139], [#229] | 自分のページにストリームを埋め込みたい | HTTP API を README に記載。プレーヤーはコピーして使える 60 行のスクリプト | `TestCodecEndpoint`, `TestReceiverEndpoint` |
 | [#157] | Renovate の設定移行 | `config:recommended`、更新後に `go mod tidy` | — |
+| [#195] | UDP のみのサーバーが `461 Unsupported Transport` を返す | vdk `format/rtsp` は RTP over TCP を要求し、461 なら RTP over UDP に切り替える | vdk `TestUDPAfter461` |
+| [#116] | 理由なしの `Stream Exit Rtsp Disconnect` | カメラセッションが終わった理由（EOF、タイムアウト、SETUP のステータス、RTP over UDP が来ない）をログに出す | `TestSilentSourceReconnects` |
+| [#86] | 5 ms/10 ms フレームの Opus が乱れる | RTP タイムスタンプは固定の 20 ms ではなくカメラのパケット時刻から取る。音声はもう H.264 の NAL 分割を通らない | vdk `TestEndToEndTiming`, `TestAudioPassesThrough` |
+| [#134], [#194], [#202] | H.265 カメラ | H.265 は対応を提示したブラウザ（ハードウェアデコードの Chrome/Edge、Safari）に送る。それ以外は音声トラックだけ、音声がなければ 415 | vdk `TestH265EndToEnd`, `TestH265NotOfferedIsSkipped` |
+| [#182] | STUN を無効にできない；ICE 収集に 10 秒 | デフォルトの STUN サーバーはなし。収集は 1 秒で打ち切り、到達できない STUN が応答を遅らせない | vdk `TestAnswerDoesNotWaitForDeadSTUN` |
+| [#162], [#163], [#170] | LAN では動くがインターネット越しでは動かない | `webrtc_port` で全ピアを 1 つの UDP・TCP ポートにまとめる（UDP が塞がれた環境では ICE-TCP）。そのポートだけを転送し、`ice_candidates` に公開 IP を入れる | `TestEndToEndSinglePort` |
+| [#123] | ストリームごとの視聴者数制限 | `max_viewers`。超えた視聴者には 429 | `TestMaxViewers` |
+| [#164] | 1 ページに複数のストリーム | `/grid` で全カメラを表示。`/stream/player/{name}?embed=1` は `<iframe>` 用の素のプレーヤー | `TestPages` |
+| [#103] | MPEG-TS over RTP（ペイロード 33） | vdk `format/rtsp` がトランスポートストリームを分離し、H.264 映像を再生する。その中の他のトラックは捨てる | vdk `TestMP2T` |
+| — | `pion/dtls/v2` のアドバイザリ GO-2026-4479 | vdk `webrtcv4` は `pion/dtls/v3` を使う `pion/webrtc/v4` を利用 | — |
 
 ## 未解決：vdk に不足
 
@@ -37,15 +47,7 @@ vdk を変更しません。
 
 | Issue | vdk に不足しているもの |
 |---|---|
-| [#195] | `rtspv2` は TCP 上の RTP（interleaved）のみ対応。UDP しか提供しないサーバーは `461 Unsupported Transport` を返す |
-| [#116] | `rtspv2` は `SignalStreamRTPStop` を理由なしで通知する。サーバーは 1 秒後に再接続するが、カメラが切断した理由はわからない |
 | [#126] | キーフレームは IDR NAL ユニットでのみ検出される。イントラリフレッシュ（I スライス、IDR なし）のストリームはブラウザで再生が始まらない |
-| [#86] | `rtspv2` はすべての Opus パケットに固定の 20 ms の長さを与えるため、5 ms や 10 ms のフレームは音が乱れる。G.711 のペイロードは H.264 の NAL 分割処理（`SplitNALUs`）を通るため、たまたまスタートコードに見える音声が切られることがある |
-| [#103] | `rtspv2` は RTP 上の MPEG-TS（payload 33）に対応していない。報告にある panic は旧 `format/rtsp` 内のもので、ここでは使われていない |
-| [#134], [#194], [#202] | `webrtcv3` には H.265 トラックがない。一部のプラットフォームではブラウザが WebRTC で H.265 をデコードできるようになったが、muxer は H.264 しか追加しない |
-| [#130], [#87], [#112], [#99] | `webrtcv3` muxer は ICE の状態や "done" チャネルを公開していない。接続に至らないピアは、ストリームが送信を止めるまで viewer を保持し続ける。切断したピアだけが即座に解放される |
-| [#182] | `ice_servers` が空のとき、muxer は自分で `stun.l.google.com` を追加し、ICE の収集を 10 秒待つ。STUN を無効にする方法はない |
-| — | `pion/dtls/v2`（vdk の `pion/webrtc/v3` 経由）にはアドバイザリ GO-2026-4479 がある。修正は `pion/dtls/v3` にしかなく、そのためには vdk が `pion/webrtc/v4` に移行する必要がある |
 
 ## 未解決：トランスコードが必要
 
@@ -55,7 +57,7 @@ H.264（VP8/VP9/AV1 も可能だが、カメラはこれらを送らない）と
 カメラの設定を変えるか、前段に ffmpeg/mediamtx を置いてください。
 
 [#80] MP3 音声 · [#101], [#190] AAC 音声 · [#89], [#128] H.264 非対応デバイス向けの
-VP8/VP9 · [#134], [#194] H.265 · [#189], [#207] 低解像度化 · [#83] ffmpeg からの
+VP8/VP9 · H.265 非対応ブラウザ向けの H.265 · [#189], [#207] 低解像度化 · [#83] ffmpeg からの
 `yuv444p`（ブラウザは 4:2:0 しかデコードできない。`-pix_fmt yuv420p` を使う）·
 [#118] B フレームによるカクつき（`-bf 0` を使う）· [#143], [#246] H.264 デコーダーが
 失敗するデバイス（Android TV、Exynos）。
@@ -66,16 +68,16 @@ VP8/VP9 · [#134], [#194] H.265 · [#189], [#207] 低解像度化 · [#83] ffmpe
 [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb) がカバーしています。
 
 [#104] カメラごとのアクセス制御（前段に認証付きリバースプロキシを置く）·
-[#123] viewer 数の制限 · [#106] 録画 · [#119], [#215], [#217] スナップショットと
+[#106] 録画 · [#119], [#215], [#217] スナップショットと
 フレーム · [#150] ファイルをソースにする · [#191] 素の RTP 入力 · [#196] リモート
 サーバーへのプッシュ · [#209] 双方向音声 · [#208] FPS · [#245] ion-SFU ·
-[#164] 1 ページに複数ストリーム · [#203] Home Assistant。
+[#203] Home Assistant。
 
 ## このプロジェクトのバグではない
 
 | Issue | 回答 |
 |---|---|
-| [#99], [#87], [#112], [#162], [#163], [#170], [#173], [#241] | WebRTC には UDP 経路が必要。インターネット越しや NAT の内側では STUN/TURN（`ice_servers`）を使うか、`webrtc_port_min`〜`max` の範囲を開放して `ice_candidates` を使う。ngrok などの HTTP トンネルが運ぶのはシグナリングだけ |
+| [#99], [#87], [#112], [#173], [#241] | WebRTC にはブラウザとサーバーの間の経路が必要。インターネット越しや NAT の内側では STUN/TURN（`ice_servers`）を使うか、`webrtc_port` と `ice_candidates` の公開 IP を使う。ngrok などの HTTP トンネルが運ぶのはシグナリングだけ |
 | [#111], [#204] | 認証情報は URL に含める。特殊文字はパーセントエンコードする。Bosch のカメラは RTSP トンネル用 URL（`h26x=4`）が必要 |
 | [#178] | Hikvision のパスは `/Streaming/Channels/101`。`ISAPI` は付けない |
 | [#200] | サーバーはバッファを持たない。遅延はカメラの GOP（viewer はキーフレームから始まる）とネットワークによるもの |
