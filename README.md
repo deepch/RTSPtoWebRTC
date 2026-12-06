@@ -47,16 +47,18 @@ it (`-p 8443:8443/udp -p 8443:8443/tcp`) and put the host's IP into
 ```
 camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──WebRTC──▶ browser
                      one RTSP session        one per browser tab
-                     per stream              (vdk webrtcv3 muxer, pion)
+                     per stream              (vdk webrtcv4 muxer, pion)
 ```
 
 1. The player page asks `GET /stream/codec/{name}` which tracks the stream
    has. This starts an on-demand stream and waits for its codecs (for H.264,
    until SPS and PPS are known).
 2. The browser sends its SDP offer to `POST /stream/receiver/{name}`. The
-   server answers, subscribes a viewer to the stream and starts copying
-   packets into the WebRTC peer.
-3. A new viewer starts at the next key frame. A viewer that falls behind
+   server answers; once the peer is connected it subscribes a viewer to the
+   stream and starts copying packets into the WebRTC peer.
+3. A viewer of an always-on stream starts at the newest key frame (the
+   stream keeps its last GOP), so the picture shows at once; an on-demand
+   stream starts at the next key frame. A viewer that falls behind
    loses packets and resumes at the next key frame, so it never shows a
    broken picture and never slows down other viewers.
 4. When the browser goes away the peer is closed and the viewer released.
@@ -68,8 +70,8 @@ The code is three packages:
 | Package | Job |
 |---|---|
 | `internal/config` | `config.json`: parse, defaults, validation |
-| `internal/stream` | RTSP sessions (vdk `rtspv2`), reconnects, fan-out to viewers |
-| `internal/server` | pages, signalling API, CORS, packets → vdk `webrtcv3` muxer |
+| `internal/stream` | RTSP sessions (vdk `format/rtsp`), reconnects, fan-out to viewers (vdk `av/pubsub`) |
+| `internal/server` | pages, signalling API, CORS, packets → vdk `webrtcv4` muxer |
 
 `main.go` wires them together and handles flags and shutdown.
 
@@ -166,11 +168,11 @@ version does about it, including what is missing in
 
 ```bash
 go test -race -short ./...   # unit tests
-go test ./...                # plus the WebRTC end-to-end test
+go test -race ./...          # plus the WebRTC end-to-end tests
 ```
 
-The end-to-end test runs a real pion WebRTC client against the server; it is
-excluded from `-race` because the vdk muxer has data races of its own.
+The end-to-end tests run a real pion WebRTC client against the server,
+also over the single `webrtc_port`, UDP and TCP.
 
 ## License
 
