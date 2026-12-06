@@ -79,7 +79,7 @@ El código tiene tres paquetes:
 | Paquete | Función |
 |---|---|
 | `internal/config` | `config.json`: análisis, valores por defecto, validación |
-| `internal/stream` | sesiones RTSP (vdk `format/rtsp`), reconexiones, reparto a los viewers (vdk `av/pubsub`) |
+| vdk `av/relay` | sesiones RTSP (vdk `format/rtsp`), reconexiones, reparto a los viewers (vdk `av/pubsub`) |
 | `internal/server` | páginas, API de señalización, CORS, paquetes → muxer vdk `webrtcv4` |
 
 `main.go` los conecta y gestiona los flags y el apagado.

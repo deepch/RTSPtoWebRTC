@@ -93,7 +93,7 @@ The code is three packages:
 | Package | Job |
 |---|---|
 | `internal/config` | `config.json`: parse, defaults, validation |
-| `internal/stream` | RTSP sessions (vdk `format/rtsp`), reconnects, fan-out to viewers (vdk `av/pubsub`) |
+| vdk `av/relay` | RTSP sessions (vdk `format/rtsp`), reconnects, fan-out to viewers (vdk `av/pubsub`) |
 | `internal/server` | pages, signalling API, CORS, packets → vdk `webrtcv4` muxer |
 
 `main.go` wires them together and handles flags and shutdown.
@@ -138,6 +138,8 @@ The code is three packages:
 | `on_demand` | connect to the camera only while somebody watches |
 | `disable_audio` | do not set up the audio track |
 | `max_viewers` | browsers watching at once, 0 for no limit; more get 429 |
+| `udp` | ask the camera for RTP over UDP instead of TCP |
+| `insecure_tls` | `rtsps://`: accept the camera's self-signed certificate |
 | `debug` | log the RTSP dialogue |
 
 Unknown keys are reported at start-up. Without a config file the server

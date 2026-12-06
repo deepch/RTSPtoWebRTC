@@ -80,7 +80,7 @@ Der Code besteht aus drei Paketen:
 | Paket | Aufgabe |
 |---|---|
 | `internal/config` | `config.json`: Einlesen, Standardwerte, Validierung |
-| `internal/stream` | RTSP-Sitzungen (vdk `format/rtsp`), Neuverbindungen, Verteilung an die Viewer (vdk `av/pubsub`) |
+| vdk `av/relay` | RTSP-Sitzungen (vdk `format/rtsp`), Neuverbindungen, Verteilung an die Viewer (vdk `av/pubsub`) |
 | `internal/server` | Seiten, Signalisierungs-API, CORS, Pakete → vdk-`webrtcv4`-Muxer |
 
 `main.go` verbindet sie und kümmert sich um Flags und das Herunterfahren.

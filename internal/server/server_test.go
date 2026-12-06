@@ -15,13 +15,12 @@ import (
 	"time"
 
 	"github.com/deepch/vdk/av"
+	"github.com/deepch/vdk/av/relay"
 	"github.com/deepch/vdk/codec"
 	"github.com/deepch/vdk/codec/aacparser"
 	"github.com/deepch/vdk/codec/h264parser"
 	"github.com/deepch/vdk/codec/h265parser"
 	webrtc "github.com/deepch/vdk/format/webrtcv4"
-
-	"github.com/deepch/RTSPtoWebRTC/internal/stream"
 )
 
 var (
@@ -47,7 +46,7 @@ func aac(t testing.TB) av.CodecData {
 	return c
 }
 
-// source is a fake stream.Source that stays open until closed.
+// source is a fake relay.Source that stays open until closed.
 type source struct {
 	codecs  []av.CodecData
 	packets chan *av.Packet
@@ -122,7 +121,7 @@ func (m *muxer) state() (int, bool) {
 }
 
 type env struct {
-	hub     *stream.Hub
+	hub     *relay.Hub
 	srv     *Server
 	muxers  chan *muxer
 	sources map[string]*source
@@ -130,11 +129,11 @@ type env struct {
 
 // newEnv builds a server with fake sources keyed by URL. URLs without a
 // source fail to dial.
-func newEnv(t *testing.T, opts Options, sources map[string]*source, streams map[string]stream.Config) *env {
+func newEnv(t *testing.T, opts Options, sources map[string]*source, streams map[string]relay.Config) *env {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	hub := stream.NewHub(ctx, stream.Options{
-		Dial: func(c stream.Config) (stream.Source, error) {
+	hub := relay.NewHub(ctx, relay.Options{
+		Dial: func(c relay.Config) (relay.Source, error) {
 			if s, ok := sources[c.URL]; ok {
 				return s, nil
 			}
@@ -282,7 +281,7 @@ func TestForwardStopsOnShutdown(t *testing.T) {
 func TestCodecEndpoint(t *testing.T) {
 	e := newEnv(t, Options{},
 		map[string]*source{"rtsp://cam": newSource(h264(t), aac(t)), "rtsp://aac": newSource(aac(t))},
-		map[string]stream.Config{
+		map[string]relay.Config{
 			"cam":  {URL: "rtsp://cam"},
 			"aac":  {URL: "rtsp://aac"},
 			"down": {URL: "rtsp://down"},
@@ -312,7 +311,7 @@ func TestReceiverEndpoint(t *testing.T) {
 	e := newEnv(t, Options{
 		ICEServers: []string{"turn:turn.example:3478"}, ICEUsername: "u", ICECredential: "p",
 		ICECandidates: []string{"203.0.113.7"}, PortMin: 50000, PortMax: 50010,
-	}, map[string]*source{"rtsp://cam": src}, map[string]stream.Config{"cam": {URL: "rtsp://cam"}})
+	}, map[string]*source{"rtsp://cam": src}, map[string]relay.Config{"cam": {URL: "rtsp://cam"}})
 	s, _ := e.hub.Get("cam")
 
 	if w := e.do("POST", "/stream/receiver/cam", url.Values{"suuid": {"cam"}}); w.Code != 400 {
@@ -348,7 +347,7 @@ func TestReceiverEndpoint(t *testing.T) {
 func TestMaxViewers(t *testing.T) {
 	src := newSource(h264(t))
 	e := newEnv(t, Options{}, map[string]*source{"rtsp://cam": src},
-		map[string]stream.Config{"cam": {URL: "rtsp://cam", MaxViewers: 2}, "free": {URL: "rtsp://cam"}})
+		map[string]relay.Config{"cam": {URL: "rtsp://cam", MaxViewers: 2}, "free": {URL: "rtsp://cam"}})
 	offer := url.Values{"data": {"b2ZmZXI="}}
 	var ms []*muxer
 	for i := 0; i < 2; i++ {
@@ -382,7 +381,7 @@ func TestReceiverRejectsBadOffer(t *testing.T) {
 	e := newEnv(t, Options{NewMuxer: func(webrtc.Options) Muxer {
 		return &muxer{header: errors.New("SetRemoteDescription called with no ice-ufrag")}
 	}},
-		map[string]*source{"rtsp://cam": newSource(h264(t))}, map[string]stream.Config{"cam": {URL: "rtsp://cam"}})
+		map[string]*source{"rtsp://cam": newSource(h264(t))}, map[string]relay.Config{"cam": {URL: "rtsp://cam"}})
 	s, _ := e.hub.Get("cam")
 	w := e.do("POST", "/stream/receiver/cam", url.Values{"data": {"bad"}})
 	if w.Code != 400 || !strings.Contains(w.Body.String(), "ice-ufrag") {
@@ -474,7 +473,7 @@ func TestPages(t *testing.T) {
 	}
 
 	e := newEnv(t, Options{ICEServers: []string{"turn:t.example"}, ICEUsername: "u", ICECredential: "p"}, nil,
-		map[string]stream.Config{"b cam": {URL: "rtsp://b", OnDemand: true}, "a<cam>": {URL: "rtsp://a", OnDemand: true}})
+		map[string]relay.Config{"b cam": {URL: "rtsp://b", OnDemand: true}, "a<cam>": {URL: "rtsp://a", OnDemand: true}})
 
 	w := e.do("GET", "/", nil)
 	if w.Code != http.StatusFound || w.Header().Get("Location") != "/stream/player/a%3Ccam%3E" {
@@ -535,7 +534,7 @@ func TestPages(t *testing.T) {
 func TestAPIOnlyWithoutWeb(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	srv, err := New(ctx, stream.NewHub(ctx, stream.Options{}), Options{})
+	srv, err := New(ctx, relay.NewHub(ctx, relay.Options{}), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +545,7 @@ func TestAPIOnlyWithoutWeb(t *testing.T) {
 	}
 }
 
-// codecFakeViewer also reports codec generations, like stream.Viewer.
+// codecFakeViewer also reports codec generations, like relay.Viewer.
 type codecFakeViewer struct {
 	*fakeViewer
 	mu     sync.Mutex

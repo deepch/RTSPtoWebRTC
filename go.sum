@@ -1,5 +1,5 @@
-github.com/deepch/vdk v0.0.29 h1:g2R5BS567R5k55TwfK2QWDCG4uxQNVZbf5gZmGFDnc0=
-github.com/deepch/vdk v0.0.29/go.mod h1:0gbIHcngrYqFN6UhbWtqFtXfbAVemi1DlGruYwiAW5Y=
+github.com/deepch/vdk v0.0.32 h1:hctAIeutEo7f8AlP3gEzrMQQg+GYLXOyf7macF/c/oI=
+github.com/deepch/vdk v0.0.32/go.mod h1:0gbIHcngrYqFN6UhbWtqFtXfbAVemi1DlGruYwiAW5Y=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
 github.com/pion/datachannel v1.6.4 h1:yFynqnFQ2Z+R01+kJmcU6SAMemRst972ZjKJVtb8/4Y=
