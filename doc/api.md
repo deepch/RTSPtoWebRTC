@@ -5,6 +5,11 @@ Signalling for your own player. The built-in player
 endpoints; a complete browser example is in the
 [guide](guide.md#your-own-player).
 
+The paths below assume `server.base_path` is `/`. With
+[`/anyka/`](guide.md#behind-a-reverse-proxy), use `GET /anyka/stream/codec/garage`,
+`POST /anyka/stream/receiver/garage` and `POST /anyka/stream`. Apply the same
+prefix to page and iframe URLs. The RTSP URL in the form stays unchanged.
+
 | Request | Answer |
 |---|---|
 | [`GET /stream/codec/{name}`](#get-streamcodecname) | tracks of a configured stream |

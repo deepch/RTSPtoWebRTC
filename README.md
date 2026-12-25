@@ -104,6 +104,7 @@ The code is three packages:
 {
   "server": {
     "http_port": ":8083",
+    "base_path": "/",
     "ice_servers": ["stun:stun.l.google.com:19302"],
     "ice_username": "",
     "ice_credential": "",
@@ -128,6 +129,7 @@ The code is three packages:
 | Key | Meaning |
 |---|---|
 | `http_port` | listen address, `:8083` or `127.0.0.1:8083` |
+| `base_path` | HTTP path for all pages and API calls (default `/`). [Nginx · `/anyka/`](doc/guide.md#behind-a-reverse-proxy) |
 | `ice_servers` | STUN/TURN URLs. They are used by the server **and** sent to the player, so a TURN server only has to be set here |
 | `ice_username`, `ice_credential` | TURN credentials |
 | `ice_candidates` | public IPs to announce (Docker bridge, cloud VM, 1:1 NAT) |

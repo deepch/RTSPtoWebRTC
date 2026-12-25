@@ -89,6 +89,7 @@ O código tem três pacotes:
 {
   "server": {
     "http_port": ":8083",
+    "base_path": "/",
     "ice_servers": ["stun:stun.l.google.com:19302"],
     "ice_username": "",
     "ice_credential": "",
@@ -113,6 +114,7 @@ O código tem três pacotes:
 | Chave | Significado |
 |---|---|
 | `http_port` | endereço de escuta, `:8083` ou `127.0.0.1:8083` |
+| `base_path` | caminho HTTP das páginas e da API (padrão `/`). [Nginx · `/anyka/`](doc/guide.md#behind-a-reverse-proxy) |
 | `ice_servers` | URLs STUN/TURN. São usadas pelo servidor **e** enviadas ao player, então um servidor TURN só precisa ser configurado aqui |
 | `ice_username`, `ice_credential` | credenciais TURN |
 | `ice_candidates` | IPs públicos a anunciar (bridge do Docker, VM na nuvem, NAT 1:1) |

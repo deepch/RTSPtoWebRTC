@@ -13,10 +13,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/deepch/RTSPtoWebRTC/internal/config"
 
 	"github.com/deepch/vdk/av"
 	"github.com/deepch/vdk/av/relay"
@@ -27,6 +30,7 @@ import (
 
 // Options configure the server.
 type Options struct {
+	BasePath      string
 	ICEServers    []string
 	ICEUsername   string
 	ICECredential string
@@ -78,6 +82,11 @@ var ErrTooManyViewers = errors.New("stream has the maximum number of viewers")
 
 // New builds the handler. Viewer sessions end when ctx is cancelled.
 func New(ctx context.Context, hub *relay.Hub, opts Options) (*Server, error) {
+	base, err := config.NormalizeBasePath(opts.BasePath)
+	if err != nil {
+		return nil, err
+	}
+	opts.BasePath = base
 	if opts.NoPacketTimeout <= 0 {
 		opts.NoPacketTimeout = 30 * time.Second
 	}
@@ -86,11 +95,11 @@ func New(ctx context.Context, hub *relay.Hub, opts Options) (*Server, error) {
 	}
 	s := &Server{ctx: ctx, hub: hub, opts: opts, mux: http.NewServeMux(), peers: map[*relay.Stream]int{}}
 
-	s.mux.HandleFunc("GET /stream/codec/{uuid}", s.codecs)
-	s.mux.HandleFunc("POST /stream/receiver/{uuid}", s.receiver)
-	s.mux.HandleFunc("POST /stream", s.byURL)
+	s.mux.HandleFunc("GET "+base+"stream/codec/{uuid}", s.codecs)
+	s.mux.HandleFunc("POST "+base+"stream/receiver/{uuid}", s.receiver)
+	s.mux.HandleFunc("POST "+base+"stream", s.byURL)
 	if opts.Web != nil {
-		tmpl, err := template.ParseFS(opts.Web, "templates/*.tmpl")
+		tmpl, err := template.New("web").Funcs(template.FuncMap{"pathEscape": url.PathEscape}).ParseFS(opts.Web, "templates/*.tmpl")
 		if err != nil {
 			return nil, err
 		}
@@ -99,16 +108,28 @@ func New(ctx context.Context, hub *relay.Hub, opts Options) (*Server, error) {
 			return nil, err
 		}
 		s.tmpl = tmpl
-		s.mux.HandleFunc("GET /{$}", s.index)
-		s.mux.HandleFunc("GET /stream/player/{uuid}", s.player)
-		s.mux.HandleFunc("GET /grid", s.grid)
-		s.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+		s.mux.HandleFunc("GET "+base+"{$}", s.index)
+		s.mux.HandleFunc("GET "+base+"stream/player/{uuid}", s.player)
+		s.mux.HandleFunc("GET "+base+"grid", s.grid)
+		s.mux.Handle("GET "+base+"static/", http.StripPrefix(base+"static/", http.FileServerFS(static)))
 	}
 	return s, nil
 }
 
 // ServeHTTP applies CORS and routes the request.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Check the escaped path before CORS and ServeMux's automatic redirects.
+	if base := s.opts.BasePath; base != "/" {
+		p := r.URL.EscapedPath()
+		if p == strings.TrimSuffix(base, "/") {
+			http.Redirect(w, r, base+querySuffix(r.URL), http.StatusPermanentRedirect)
+			return
+		}
+		if !strings.HasPrefix(p, base) || !strings.HasPrefix(path.Clean(p)+"/", base) {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	h := w.Header()
 	if origin := r.Header.Get("Origin"); len(s.opts.CORSOrigins) == 0 {
 		h.Set("Access-Control-Allow-Origin", "*")
@@ -127,13 +148,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
+func querySuffix(u *url.URL) string {
+	if u.RawQuery != "" || u.ForceQuery {
+		return "?" + u.RawQuery
+	}
+	return ""
+}
+
 func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	names := s.hub.Names()
 	w.Header().Set("Cache-Control", "no-store")
 	u := r.URL.Query().Get("url")
 	if len(names) > 0 && u == "" {
 		// 302, not 301: browsers cache 301 forever and the list may change.
-		http.Redirect(w, r, "/stream/player/"+url.PathEscape(names[0]), http.StatusFound)
+		http.Redirect(w, r, s.opts.BasePath+"stream/player/"+url.PathEscape(names[0])+querySuffix(r.URL), http.StatusFound)
 		return
 	}
 	// With ?url= the page plays that RTSP URL through POST /stream.
@@ -194,7 +222,8 @@ func (s *Server) page(name, rtspURL string, names []string) map[string]any {
 	}
 }
 
-func (s *Server) render(w http.ResponseWriter, name string, data any) {
+func (s *Server) render(w http.ResponseWriter, name string, data map[string]any) {
+	data["BasePath"] = s.opts.BasePath
 	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
 		log.Printf("http: render %s: %v", name, err)
 	}

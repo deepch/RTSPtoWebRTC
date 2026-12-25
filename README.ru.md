@@ -85,6 +85,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 {
   "server": {
     "http_port": ":8083",
+    "base_path": "/",
     "ice_servers": ["stun:stun.l.google.com:19302"],
     "ice_username": "",
     "ice_credential": "",
@@ -107,6 +108,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 | Ключ | Значение |
 |---|---|
 | `http_port` | адрес для прослушивания, `:8083` или `127.0.0.1:8083` |
+| `base_path` | путь для всех страниц и API (по умолчанию `/`). [Nginx · `/anyka/`](doc/guide.md#behind-a-reverse-proxy) |
 | `ice_servers` | URL STUN/TURN. Их использует сервер **и** они передаются плееру, поэтому TURN-сервер достаточно указать только здесь |
 | `ice_username`, `ice_credential` | учётные данные TURN |
 | `ice_candidates` | публичные IP для анонса (Docker bridge, облачная ВМ, NAT 1:1) |

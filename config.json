@@ -1,6 +1,7 @@
 {
   "server": {
     "http_port": ":8083",
+    "base_path": "/",
     "ice_servers": ["stun:stun.l.google.com:19302"]
   },
   "streams": {

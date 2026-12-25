@@ -109,3 +109,17 @@ func TestShippedConfigIsValid(t *testing.T) {
 		t.Fatalf("config.json: %v %v", err, warnings)
 	}
 }
+
+func TestBasePath(t *testing.T) {
+	for input, want := range map[string]string{"": "/", "/": "/", "/anyka": "/anyka/", "/anyka/": "/anyka/", "/house-1/cam_2.v3~": "/house-1/cam_2.v3~/"} {
+		cfg, warnings, err := Parse([]byte(`{"server":{"base_path":"` + input + `"}}`))
+		if err != nil || len(warnings) != 0 || cfg.Server.BasePath != want {
+			t.Errorf("%q: got %+v, %v, %v; want %q", input, cfg, warnings, err, want)
+		}
+	}
+	for _, bad := range []string{"cam", "//host", "https://host/cam", "/a//b", "/a//", "/a/..", "/./a", "/a?x", "/a#x", "/a b", "/a%2fb", `/a\b`, "/{name}", "/a\n"} {
+		if _, err := NormalizeBasePath(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

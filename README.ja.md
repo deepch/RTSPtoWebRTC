@@ -89,6 +89,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 {
   "server": {
     "http_port": ":8083",
+    "base_path": "/",
     "ice_servers": ["stun:stun.l.google.com:19302"],
     "ice_username": "",
     "ice_credential": "",
@@ -113,6 +114,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 | キー | 意味 |
 |---|---|
 | `http_port` | 待ち受けアドレス。`:8083` または `127.0.0.1:8083` |
+| `base_path` | 全ページと API の HTTP ベースパス（既定値 `/`）. [Nginx · `/anyka/`](doc/guide.md#behind-a-reverse-proxy) |
 | `ice_servers` | STUN/TURN の URL。サーバーが使用する**とともに**プレーヤーにも送られるので、TURN サーバーはここで設定するだけで済みます |
 | `ice_username`, `ice_credential` | TURN の認証情報 |
 | `ice_candidates` | 通知するパブリック IP（Docker bridge、クラウド VM、1:1 NAT） |

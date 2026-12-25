@@ -522,7 +522,7 @@ func TestPages(t *testing.T) {
 		t.Fatalf("embedded player: %d %s", w.Code, body)
 	}
 	w = e.do("GET", "/grid", nil)
-	if body := w.Body.String(); w.Code != 200 || !strings.Contains(body, `src="/stream/player/b%20cam?embed=1"`) || !strings.Contains(body, `src="/stream/player/a%3ccam%3e?embed=1"`) {
+	if body := w.Body.String(); w.Code != 200 || !strings.Contains(body, `src="/stream/player/b%20cam?embed=1"`) || !strings.Contains(body, `src="/stream/player/a%3Ccam%3E?embed=1"`) {
 		t.Fatalf("grid: %d %s", w.Code, body)
 	}
 	w = e.do("GET", "/grid?streams=b%20cam,nope", nil)
@@ -605,4 +605,69 @@ func TestForwardStopsWhenPeerLeaves(t *testing.T) {
 		t.Fatalf("err = %v, want ErrPeerGone", err)
 	}
 	<-v.closed
+}
+
+func TestBasePath(t *testing.T) {
+	const base = "/site/anyka/"
+	const origin = "https://viewer.example"
+	e := newEnv(t, Options{BasePath: "/site/anyka", CORSOrigins: []string{origin}},
+		map[string]*source{"rtsp://cam": newSource(h264(t)), "rtsp://other": newSource(h264(t))},
+		map[string]relay.Config{"cam/1": {URL: "rtsp://cam", OnDemand: true}, "other": {URL: "rtsp://other", OnDemand: true}})
+	for target, want := range map[string]string{
+		"/site/anyka?url=rtsp%3A%2F%2Fcam&x=1": base + "?url=rtsp%3A%2F%2Fcam&x=1",
+		base + "?embed=1":                      base + "stream/player/cam%2F1?embed=1",
+		base + "static":                        base + "static/",
+	} {
+		w := e.do("GET", target, nil)
+		if w.Code/100 != 3 || w.Header().Get("Location") != want {
+			t.Errorf("%s: %d %q, want %q", target, w.Code, w.Header().Get("Location"), want)
+		}
+	}
+	for suffix, parts := range map[string][]string{
+		"stream/player/cam%2F1": {
+			`href="/site/anyka/"`,
+			`action="/site/anyka/"`,
+			`href="/site/anyka/grid"`,
+			`href="/site/anyka/stream/player/cam%2F1"`,
+			`src="/site/anyka/static/js/app.js"`,
+			`href="/site/anyka/static/css/app.css"`,
+			`window.BASE_PATH = "/site/anyka/"`,
+		},
+		"grid?streams=cam%2F1":          {`src="/site/anyka/stream/player/cam%2F1?embed=1"`},
+		"stream/player/cam%2F1?embed=1": {`window.BASE_PATH = "/site/anyka/"`},
+		"?url=rtsp://cam":               {`window.RTSP_URL = "rtsp://cam"`, `window.BASE_PATH = "/site/anyka/"`},
+		"static/css/app.css":            {},
+		"static/js/app.js":              {"window.BASE_PATH + 'stream/codec/'", "window.BASE_PATH + 'stream/receiver/'", "window.BASE_PATH + 'stream'"},
+		"stream/codec/cam%2F1":          {"video"},
+	} {
+		w := e.do("GET", base+suffix, nil)
+		if w.Code != 200 {
+			t.Errorf("%s: %d", suffix, w.Code)
+		}
+		for _, part := range parts {
+			if !strings.Contains(w.Body.String(), part) {
+				t.Errorf("%s missing %s", suffix, part)
+			}
+		}
+	}
+	for suffix, form := range map[string]url.Values{
+		"stream/receiver/cam%2F1": {"data": {"b2ZmZXI="}},
+		"stream":                  {"url": {"rtsp://other"}, "sdp64": {"b2ZmZXI="}},
+	} {
+		w := e.do("POST", base+suffix, form)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "answer:") {
+			t.Errorf("%s: %d %s", suffix, w.Code, w.Body)
+		}
+	}
+	w := e.do("OPTIONS", base+"stream", nil, "Origin", origin)
+	if w.Code != 204 || w.Header().Get("Access-Control-Allow-Credentials") != "true" || !strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
+		t.Errorf("preflight: %d %v", w.Code, w.Header())
+	}
+	for _, target := range []string{"/", "/grid", "/static/js/app.js", "/stream", "/stream/codec/other", "/site/anyka2/grid", "/site/anyka%2Fgrid", base + "../grid"} {
+		for _, method := range []string{"GET", "POST", "OPTIONS"} {
+			if w := e.do(method, target, nil, "Origin", origin); w.Code != 404 || w.Header().Get("Access-Control-Allow-Origin") != "" {
+				t.Errorf("%s %s: %d %v", method, target, w.Code, w.Header())
+			}
+		}
+	}
 }
