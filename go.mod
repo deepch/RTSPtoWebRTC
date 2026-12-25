@@ -3,12 +3,14 @@ module github.com/deepch/RTSPtoWebRTC
 go 1.26.0
 
 require (
-	github.com/deepch/vdk v0.0.33
+	github.com/deepch/vdk v0.0.35
 	github.com/pion/ice/v4 v4.4.10
 	github.com/pion/webrtc/v4 v4.2.29
 )
 
 require (
+	github.com/benburkert/openpgp v0.0.0-20160410205803-c2471f86866c // indirect
+	github.com/datarhei/gosrt v0.13.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/pion/datachannel v1.6.4 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
