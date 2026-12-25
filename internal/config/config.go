@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
+	"regexp"
 	"strings"
 )
 
@@ -21,6 +23,8 @@ type Server struct {
 	// HTTPPort is the listen address, ":8083" or "127.0.0.1:8083".
 	// A bare port such as "8083" is accepted too.
 	HTTPPort string `json:"http_port"`
+	// BasePath is the HTTP mount point, including the trailing slash.
+	BasePath string `json:"base_path"`
 	// ICEServers are STUN/TURN URLs used by the server and sent to the player.
 	ICEServers    []string `json:"ice_servers"`
 	ICEUsername   string   `json:"ice_username"`
@@ -88,6 +92,11 @@ func Parse(data []byte) (*Config, []string, error) {
 // Normalize fills defaults and checks the values.
 func (c *Config) Normalize() error {
 	c.Server.HTTPPort = NormalizeAddr(c.Server.HTTPPort)
+	base, err := NormalizeBasePath(c.Server.BasePath)
+	if err != nil {
+		return err
+	}
+	c.Server.BasePath = base
 	if c.Streams == nil {
 		c.Streams = map[string]Stream{}
 	}
@@ -123,4 +132,20 @@ func NormalizeAddr(addr string) string {
 		return ":" + addr
 	}
 	return addr
+}
+
+// Restrict segments to unreserved URL characters so the same path can be
+// used literally in ServeMux patterns, redirects and browser requests.
+var basePathPattern = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
+
+// NormalizeBasePath returns an absolute directory path with a trailing slash.
+func NormalizeBasePath(raw string) (string, error) {
+	if raw == "" || raw == "/" {
+		return "/", nil
+	}
+	p := strings.TrimSuffix(raw, "/")
+	if !basePathPattern.MatchString(p) || path.Clean(p) != p {
+		return "", fmt.Errorf("config: invalid base_path %q: expected an absolute path like /cameras/", raw)
+	}
+	return p + "/", nil
 }

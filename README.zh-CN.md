@@ -83,6 +83,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 {
   "server": {
     "http_port": ":8083",
+    "base_path": "/",
     "ice_servers": ["stun:stun.l.google.com:19302"],
     "ice_username": "",
     "ice_credential": "",
@@ -107,6 +108,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
 | 键 | 含义 |
 |---|---|
 | `http_port` | 监听地址，`:8083` 或 `127.0.0.1:8083` |
+| `base_path` | 页面和 API 的 HTTP 基础路径（默认 `/`）. [Nginx · `/anyka/`](doc/guide.md#behind-a-reverse-proxy) |
 | `ice_servers` | STUN/TURN URL。服务器会使用它们，**并且**会发送给播放器，因此 TURN 服务器只需在这里设置 |
 | `ice_username`, `ice_credential` | TURN 凭据 |
 | `ice_candidates` | 要通告的公网 IP（Docker bridge、云虚拟机、1:1 NAT） |

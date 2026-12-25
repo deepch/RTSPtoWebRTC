@@ -287,7 +287,7 @@ from another origin by listing that origin in `cross_origin_domains`.
 ```html
 <video id="v" autoplay muted playsinline controls></video>
 <script>
-const server = 'http://192.168.1.20:8083';
+const server = 'http://192.168.1.20:8083'; // or 'https://cams.example.com/anyka'
 const name = 'front-door';
 
 async function play() {
@@ -365,6 +365,30 @@ RTSPtoWebRTC has no user accounts. To publish it, put it behind a proxy
 that adds TLS and authentication, and keep `http_port` on localhost. Only
 signalling goes through the proxy; media still uses `webrtc_port`.
 
+To serve the player at `https://cams.example.com/anyka/`, set these
+fields in `config.json` and restart the server. Keep your existing streams.
+
+```json
+{
+  "server": {
+    "http_port": "127.0.0.1:8083",
+    "base_path": "/anyka/",
+    "webrtc_port": 8443
+  }
+}
+```
+
+Omitting `base_path` or setting it to `""` or `"/"` serves the site at
+the root. Both `/anyka` and `/anyka/` work, as do nested paths such as
+`/home/cameras/`. Use an absolute path with letters (ASCII), digits,
+`-`, `_`, `.` or `~` in each segment. Empty segments, `.` and `..` segments,
+percent escapes, queries and fragments are invalid in the setting.
+Without a config file use `-base_path /anyka/`.
+
+In Nginx, leave the URI off `proxy_pass` (no trailing slash) so the
+upstream receives the prefix. The exact match keeps the query string
+when adding the slash. Protect the entire location, including signalling.
+
 ```nginx
 server {
     listen 443 ssl;
@@ -375,14 +399,22 @@ server {
     auth_basic           "Cameras";
     auth_basic_user_file /etc/nginx/cams.htpasswd;
 
-    location / {
+    location = /anyka {
+        return 308 /anyka/$is_args$args;
+    }
+
+    location ^~ /anyka/ {
         proxy_pass http://127.0.0.1:8083;
         proxy_set_header Host $host;
     }
 }
 ```
 
-Caddy does the same in three lines:
+Open `/anyka/grid?streams=garage,door` or embed
+`/anyka/stream/player/garage?embed=1`. The unprefixed routes are unavailable.
+
+For a **root** deployment with the default `base_path`, Caddy can also
+provide TLS and authentication:
 
 ```
 cams.example.com {

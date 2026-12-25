@@ -6,12 +6,12 @@
   <meta name="color-scheme" content="light">
   <title>All cameras · RTSPtoWebRTC</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M12 9.5v13l10-6.5z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="{{ $.BasePath }}static/css/app.css">
 </head>
 <body class="min-h-screen bg-[#f6f7f9] text-slate-900 antialiased">
   <header class="sticky top-0 z-10 border-b border-slate-200 bg-white/90 backdrop-blur">
     <div class="mx-auto flex h-16 max-w-[96rem] items-center gap-6 px-4 sm:px-6">
-      <a href="/" class="flex shrink-0 items-center gap-2.5 font-semibold tracking-tight">
+      <a href="{{ $.BasePath }}" class="flex shrink-0 items-center gap-2.5 font-semibold tracking-tight">
         <span class="grid size-7 place-items-center rounded-lg bg-slate-900 text-white">
           <svg viewBox="0 0 24 24" class="size-3.5" fill="currentColor"><path d="M8 5.1v13.8a1 1 0 0 0 1.5.9l10.8-6.9a1 1 0 0 0 0-1.7L9.5 4.2A1 1 0 0 0 8 5.1Z"/></svg>
         </span>
@@ -25,12 +25,12 @@
     <div class="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
       {{- range .Streams }}
       <figure class="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-slate-200">
-        <iframe src="/stream/player/{{ . }}?embed=1" title="{{ . }}" loading="lazy"
+        <iframe src="{{ $.BasePath }}stream/player/{{ pathEscape . }}?embed=1" title="{{ . }}" loading="lazy"
                 allow="autoplay; fullscreen; picture-in-picture" allowfullscreen
                 class="block aspect-video w-full border-0 bg-slate-950"></iframe>
         <figcaption class="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
           <span class="truncate font-medium">{{ . }}</span>
-          <a href="/stream/player/{{ . }}" class="shrink-0 text-xs text-slate-500 hover:text-slate-900">Open</a>
+          <a href="{{ $.BasePath }}stream/player/{{ pathEscape . }}" class="shrink-0 text-xs text-slate-500 hover:text-slate-900">Open</a>
         </figcaption>
       </figure>
       {{- end }}

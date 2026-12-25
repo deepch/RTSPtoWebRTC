@@ -64,14 +64,14 @@
   // Configured stream: ask which tracks it has, then exchange SDP.
   async function signalStream(conn) {
     const path = encodeURIComponent(name);
-    const res = await fetch('/stream/codec/' + path);
+    const res = await fetch(window.BASE_PATH + 'stream/codec/' + path);
     if (!res.ok) throw new Error(await res.text());
     const tracks = await res.json();
     for (const t of tracks) conn.addTransceiver(t.Type, { direction: 'sendrecv' });
     pill('tracks', tracks.map((t) => t.Type).join(' + '));
 
     await conn.setLocalDescription(await conn.createOffer());
-    const answer = await fetch('/stream/receiver/' + path, {
+    const answer = await fetch(window.BASE_PATH + 'stream/receiver/' + path, {
       method: 'POST',
       body: new URLSearchParams({ suuid: name, data: btoa(conn.localDescription.sdp) }),
     });
@@ -85,7 +85,7 @@
     conn.addTransceiver('video', { direction: 'sendrecv' });
     conn.addTransceiver('audio', { direction: 'sendrecv' });
     await conn.setLocalDescription(await conn.createOffer());
-    const res = await fetch('/stream', {
+    const res = await fetch(window.BASE_PATH + 'stream', {
       method: 'POST',
       body: new URLSearchParams({ url: rtspURL, sdp64: btoa(conn.localDescription.sdp) }),
     });

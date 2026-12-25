@@ -73,6 +73,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) error {
 		ICECandidates: cfg.Server.ICECandidates,
 		PortMin:       cfg.Server.WebRTCPortMin,
 		PortMax:       cfg.Server.WebRTCPortMax,
+		BasePath:      cfg.Server.BasePath,
 		CORSOrigins:   cfg.Server.CrossOriginDomains,
 		Web:           web,
 	})
@@ -106,6 +107,7 @@ func loadConfig(args []string, stderr io.Writer) (*config.Config, error) {
 	fl.SetOutput(stderr)
 	path := fl.String("config", "config.json", "path to the config file (issue #136)")
 	listen := fl.String("listen", config.DefaultAddr, "HTTP listen address, used without a config file")
+	base := fl.String("base_path", "/", "HTTP base path, used without a config file")
 	udpMin := fl.Uint("udp_min", 0, "lowest WebRTC UDP port, used without a config file")
 	udpMax := fl.Uint("udp_max", 0, "highest WebRTC UDP port, used without a config file")
 	iceServer := fl.String("ice_server", "", "STUN/TURN URL, used without a config file")
@@ -131,6 +133,7 @@ func loadConfig(args []string, stderr io.Writer) (*config.Config, error) {
 	log.Printf("%s not found, using flags", *path)
 	cfg = &config.Config{Server: config.Server{
 		HTTPPort:      *listen,
+		BasePath:      *base,
 		WebRTCPortMin: uint16(*udpMin),
 		WebRTCPortMax: uint16(*udpMax),
 	}}

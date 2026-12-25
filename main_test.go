@@ -25,13 +25,13 @@ func TestLoadConfigExplicitMissingFile(t *testing.T) {
 
 func TestLoadConfigFromFlags(t *testing.T) {
 	t.Chdir(t.TempDir()) // no config.json here
-	cfg, err := loadConfig([]string{"-listen", "8090", "-udp_min", "50000", "-udp_max", "50010", "-ice_server", "stun:s.example:3478"}, io.Discard)
+	cfg, err := loadConfig([]string{"-listen", "8090", "-base_path", "/anyka", "-udp_min", "50000", "-udp_max", "50010", "-ice_server", "stun:s.example:3478"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := cfg.Server
 	// A bare port used to make the old server fail to listen.
-	if s.HTTPPort != ":8090" || s.WebRTCPortMin != 50000 || s.WebRTCPortMax != 50010 || s.ICEServers[0] != "stun:s.example:3478" {
+	if s.HTTPPort != ":8090" || s.BasePath != "/anyka/" || s.WebRTCPortMin != 50000 || s.WebRTCPortMax != 50010 || s.ICEServers[0] != "stun:s.example:3478" {
 		t.Fatalf("server = %+v", s)
 	}
 	if len(cfg.Streams) != 0 {
