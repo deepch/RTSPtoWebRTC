@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/deepch/vdk v0.0.36
-	github.com/pion/ice/v4 v4.4.10
+	github.com/pion/ice/v4 v4.4.11
 	github.com/pion/webrtc/v4 v4.2.30
 )
 
