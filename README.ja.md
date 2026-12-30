@@ -1,6 +1,14 @@
-[English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Русский](README.ru.md) · [Português (Brasil)](README.pt-BR.md) · **日本語** · [Deutsch](README.de.md)
+[English](README.md) · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · **日本語**
 
 # RTSPtoWebRTC
+
+[![Go 1.26.0](https://img.shields.io/badge/Go-1.26.0-007d9c)](go.mod) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[ガイド](doc/guide.md) · [API](doc/api.md) · [設定](config.json) · [Compose](doc/compose.yaml) · [ソースからビルド](go.mod)
+
+**メディアの流れ** · RTSP → WebRTC · H.264 / H.265 · G.711 / Opus
+
+Share a single camera connection between viewers and embed the player in a page.
 
 RTSP カメラの映像を WebRTC でブラウザに表示します。小さな Go バイナリひとつで動き、
 ffmpeg も GStreamer も不要で、トランスコードもしません。カメラの H.264/H.265 をそのまま
@@ -19,7 +27,7 @@ ffmpeg も GStreamer も不要で、トランスコードもしません。カ�
 
 ## クイックスタート
 
-Go 1.25 以降が必要です（公式ツールチェーン。gccgo は不可）。
+Go 1.26 以降が必要です（公式ツールチェーン。gccgo は不可）。
 
 ```bash
 git clone https://github.com/deepch/RTSPtoWebRTC
@@ -101,7 +109,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
   },
   "streams": {
     "garage": {
-      "url": "rtsp://user:password@192.168.1.10:554/Streaming/Channels/101",
+      "url": "rtsp://127.0.0.1:554/Streaming/Channels/101",
       "on_demand": true,
       "disable_audio": false,
       "max_viewers": 0,
@@ -191,3 +199,72 @@ go test -race ./...          # plus the WebRTC end-to-end tests
 
 MIT。作者：[deepch](https://github.com/deepch)（ストリーミング）、
 [vdalex25](https://github.com/vdalex25)（Web）。
+
+## ローカルで起動 · Go 1.26.0+
+
+自分のテスト用ソースを使い、認証情報はリポジトリの外に保存します。サーバーは一度に一つだけ起動します。 共有前に自分のソースのアドレスに変更します。
+
+```sh
+git clone https://github.com/deepch/RTSPtoWebRTC.git
+cd RTSPtoWebRTC
+go run . -config config.json
+```
+
+### 設定 · [config.json](config.json)
+
+```json
+{
+  "server": {
+    "http_port": ":8083",
+    "base_path": "/",
+    "ice_servers": [
+      "stun:stun.l.google.com:19302"
+    ]
+  },
+  "streams": {
+    "H264_AAC": {
+      "on_demand": false,
+      "disable_audio": true,
+      "url": "rtsp://127.0.0.1:8554/demo"
+    }
+  }
+}
+```
+
+[MediaMTX](https://github.com/bluenviron/mediamtx) + FFmpeg · localhost
+
+```sh
+ffmpeg -re -f lavfi -i testsrc2=size=640x360:rate=25 -c:v libx264 -bf 0 -g 25 -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/demo
+```
+
+下記のページを開きます。映像が出ない場合は最初のキーフレーム、コーデック対応、ファイアウォールを確認してください。
+
+<http://127.0.0.1:8083/stream/player/H264_AAC> · [API](doc/api.md) `GET /stream/codec/H264_AAC`
+
+キーフレーム間隔の短い H.264 を使います。WebRTC では HTTP が動作しても ICE 接続を確認してください。
+
+### Docker Compose · Linux
+
+イメージをローカルでビルドします。Compose の例は Linux のホストネットワークを使います。プライベートネットワークで実行します。
+
+```sh
+docker compose -f doc/compose.yaml up --build
+```
+
+コンテナ内のループバックはコンテナ自身を指します。ホスト上のソースには接続できるアドレスを設定ファイルのコピーに指定します。
+
+ブリッジでは server に次の項目を設定し、ice_candidates に接続可能なホストのアドレスを指定します。 `webrtc_port=8443`.
+
+```sh
+docker build -t rtsptowebrtc:local .
+docker run --rm -p 8083:8083 -p 8443:8443/udp -p 8443:8443/tcp -v "$PWD/config.json:/app/config.json:ro" rtsptowebrtc:local
+```
+
+### 開発
+
+```sh
+go test -short ./...
+python3 .github/check_docs.py
+```
+
+関連プロジェクト · [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb) · [RTSPtoWHEP](https://github.com/deepch/RTSPtoWHEP) · [vdk](https://github.com/deepch/vdk) · [MIT](LICENSE)

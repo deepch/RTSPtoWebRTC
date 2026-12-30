@@ -19,12 +19,12 @@
 | [#77], [#109] | TURN 凭据 | `ice_servers`、`ice_username`、`ice_credential` 由服务器使用，现在也由播放页面使用；以前播放器里硬编码了一个 STUN | `TestPages`, `TestReceiverEndpoint` |
 | [#73], [#219] | Docker 中没有视频 | 多阶段 Dockerfile，`ice_candidates` 通告宿主机 IP，端口范围已写入文档；`--network host` 照常可用 | `TestReceiverEndpoint`（选项传到了 muxer） |
 | [#142], [#174] | 流因 "No Video" 被断开 / 视频在 10–20 秒后停止 | 只要有任何数据包到达，源就被视为存活；旧代码在 20 秒内没有关键帧时就重连，这会杀掉长 GOP 和 "H.264+" 摄像头。viewer 超时同样基于任意数据包 | `TestLongGOPKeepsStreamAlive`, `TestSilentSourceReconnects` |
-| [#227], [#234] | `WritePacket WebRTC Codec Not Supported` 刷屏日志并杀掉对端 | muxer 无法发送的轨道（H.265、AAC）的数据包会被跳过；没有可播放轨道的流返回 415 并附带清晰的消息 | `TestForwardSkipsUnsupportedTracks`, `TestCodecEndpoint` |
+| [#227], [#234] | `WritePacket WebRTC Codec Not Supported` 刷屏日志并杀掉对端 | muxer 无法发送的轨道（AAC）的数据包会被跳过；没有可播放轨道的流返回 415 并附带清晰的消息 | `TestForwardSkipsUnsupportedTracks`, `TestCodecEndpoint` |
 | [#146], [#180] | 负载高时画面发绿或卡住 | 落后的 viewer 会丢包并在下一个关键帧恢复，而不是解码破损的画面；它也不再拖慢其他 viewer。非常大的帧（#180，5520×2400）仍可能超出浏览器解码器的能力 | `TestSlowViewerResyncsOnKeyFrame` |
 | [#182], [#172] | 应答为空时 `setRemoteDescription` 失败 | 服务器用状态码和文本返回错误，播放器会显示并重试；当 `ice_servers` 指向本地或不可达的 STUN 时，没有互联网的局域网也能工作 | `TestReceiverRejectsBadOffer`, `TestEndToEndWebRTC`（不可达的 STUN） |
 | [#71] | 多个 viewer 时卡顿 | 分发从不阻塞：每个 viewer 有自己的队列。每个 WebRTC 对端仍各自加密一份副本，所以 CPU 占用随 viewer 数增长 | `TestAlwaysOnStreamStartsAndFansOut`, `TestEndToEndWebRTC`（两个客户端） |
 | [#130], [#87], [#112], [#99] | 内存增长；从未连接上的对端 | 对端失败时释放 viewer，由 `POST /stream` 打开的流在空闲时被清除，从未连接上的对端由 vdk `webrtcv4` muxer 关闭（连接超时）并释放其 viewer | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError`, `TestForwardStopsWhenPeerLeaves` |
-| [#114], [#176], [#238], [#168], [#192], [#216] | `go run *.go` 失败：旧版 Go、gccgo、`-marm`、`noexec /tmp` | 只需 `go run .`/`go build`，要求 Go 1.25，不使用 cgo（`CGO_ENABLED=0`），先构建再运行二进制文件 | CI 构建 |
+| [#114], [#176], [#238], [#168], [#192], [#216] | `go run *.go` 失败：旧版 Go、gccgo、`-marm`、`noexec /tmp` | 只需 `go run .`/`go build`，要求 Go 1.26，不使用 cgo（`CGO_ENABLED=0`），先构建再运行二进制文件 | CI 构建 |
 | [#110], [#115], [#223] | Windows、32 位 Windows | `build.cmd` 和 CI 构建 `windows/386` 和 `windows/amd64`。Windows 上的摄像头超时（#115）是防火墙导致的 | CI 交叉编译 |
 | [#113], [#139], [#229] | 在我的页面中嵌入流 | HTTP API 已写入 README，播放器是一个 60 行的脚本，可直接复制 | `TestCodecEndpoint`, `TestReceiverEndpoint` |
 | [#157] | Renovate 配置迁移 | `config:recommended`，更新后执行 `go mod tidy` | — |

@@ -1,9 +1,17 @@
-[English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · **Русский** · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · [Deutsch](README.de.md)
+[English](README.md) · **Русский** · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [日本語](README.ja.md)
 
 # RTSPtoWebRTC
 
+[![Go 1.26.0](https://img.shields.io/badge/Go-1.26.0-007d9c)](go.mod) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[Руководство](doc/guide.md) · [API](doc/api.md) · [Конфигурация](config.json) · [Compose](doc/compose.yaml) · [Сборка из исходников](go.mod)
+
+**Путь медиаданных** · RTSP → WebRTC · H.264 / H.265 · G.711 / Opus
+
+Используйте одно соединение с камерой для нескольких зрителей и встраивайте проигрыватель в страницу.
+
 Смотрите RTSP-камеры в браузере через WebRTC. Один небольшой бинарный файл на
-Go, без ffmpeg, без GStreamer и без перекодирования: H.264 с камеры уходит в
+Go, без ffmpeg, без GStreamer и без перекодирования: H.264/H.265 с камеры уходит в
 браузер как есть, с задержкой меньше секунды.
 
 > HLS, MSE, REST API и другие протоколы есть в
@@ -17,7 +25,7 @@ Go, без ffmpeg, без GStreamer и без перекодирования: H.
 
 ## Быстрый старт
 
-Нужен Go 1.25 или новее (официальный тулчейн, не gccgo).
+Нужен Go 1.26 или новее (официальный тулчейн, не gccgo).
 
 ```bash
 git clone https://github.com/deepch/RTSPtoWebRTC
@@ -96,7 +104,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
   },
   "streams": {
     "garage": {
-      "url": "rtsp://user:password@192.168.1.10:554/Streaming/Channels/101",
+      "url": "rtsp://127.0.0.1:554/Streaming/Channels/101",
       "on_demand": true,
       "disable_audio": false,
       "debug": false
@@ -145,8 +153,8 @@ transceiver на каждую дорожку из `/stream/codec`, отправ�
 
 ## Ограничения
 
-- **Кодеки.** Видео: H.264. Аудио: PCMA (G.711 A-law), PCMU (G.711 µ-law),
-  Opus. H.265, AAC, MP3, MJPEG требуют перекодирования и пропускаются; поток
+- **Кодеки.** Видео: H.264 и H.265 при поддержке браузером. Аудио: PCMA (G.711 A-law), PCMU (G.711 µ-law),
+  Opus. AAC, MP3, MJPEG требуют перекодирования и пропускаются; поток
   без воспроизводимой дорожки отвечает 415. Переключите камеру на H.264 и
   G.711 или поставьте перед сервером транскодер (mediamtx + ffmpeg).
 - **Профиль H.264.** Браузеры декодируют только 4:2:0; кодируйте без B-кадров
@@ -175,3 +183,72 @@ go test ./...                # plus the WebRTC end-to-end test
 
 MIT. Авторы: [deepch](https://github.com/deepch) (стриминг),
 [vdalex25](https://github.com/vdalex25) (веб).
+
+## Локальный запуск · Go 1.26.0+
+
+Используйте свой тестовый источник. Храните пароли вне рабочей копии. Запускайте по одному серверу. Перед совместным использованием замените пример адресом своего источника.
+
+```sh
+git clone https://github.com/deepch/RTSPtoWebRTC.git
+cd RTSPtoWebRTC
+go run . -config config.json
+```
+
+### Конфигурация · [config.json](config.json)
+
+```json
+{
+  "server": {
+    "http_port": ":8083",
+    "base_path": "/",
+    "ice_servers": [
+      "stun:stun.l.google.com:19302"
+    ]
+  },
+  "streams": {
+    "H264_AAC": {
+      "on_demand": false,
+      "disable_audio": true,
+      "url": "rtsp://127.0.0.1:8554/demo"
+    }
+  }
+}
+```
+
+[MediaMTX](https://github.com/bluenviron/mediamtx) + FFmpeg · localhost
+
+```sh
+ffmpeg -re -f lavfi -i testsrc2=size=640x360:rate=25 -c:v libx264 -bf 0 -g 25 -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/demo
+```
+
+Откройте страницу ниже. Если нет изображения, проверьте первый ключевой кадр, поддержку кодека и правила брандмауэра.
+
+<http://127.0.0.1:8083/stream/player/H264_AAC> · [API](doc/api.md) `GET /stream/codec/H264_AAC`
+
+Выберите H.264 с коротким интервалом ключевых кадров. Для WebRTC проверьте ICE, даже если HTTP работает.
+
+### Docker Compose · Linux
+
+Соберите образ локально. Пример Compose использует сеть хоста в Linux. Работайте в частной сети.
+
+```sh
+docker compose -f doc/compose.yaml up --build
+```
+
+В контейнере локальный адрес ведёт в сам контейнер. Для источника на хосте укажите доступный адрес в отдельной копии конфигурации.
+
+Для сети bridge задайте эти поля в server и укажите доступный адрес хоста в ice_candidates. `webrtc_port=8443`.
+
+```sh
+docker build -t rtsptowebrtc:local .
+docker run --rm -p 8083:8083 -p 8443:8443/udp -p 8443:8443/tcp -v "$PWD/config.json:/app/config.json:ro" rtsptowebrtc:local
+```
+
+### Разработка
+
+```sh
+go test -short ./...
+python3 .github/check_docs.py
+```
+
+Связанные проекты · [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb) · [RTSPtoWHEP](https://github.com/deepch/RTSPtoWHEP) · [vdk](https://github.com/deepch/vdk) · [MIT](LICENSE)
