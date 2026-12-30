@@ -1,0 +1,7 @@
+# Linux host networking keeps local sources reachable.
+services:
+  rtsptowebrtc:
+    build: ..
+    network_mode: host
+    volumes:
+      - ../config.json:/app/config.json:ro

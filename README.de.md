@@ -1,6 +1,14 @@
-[English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Русский](README.ru.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · **Deutsch**
+[English](README.md) · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · **Deutsch** · [Français](README.fr.md) · [日本語](README.ja.md)
 
 # RTSPtoWebRTC
+
+[![Go 1.26.0](https://img.shields.io/badge/Go-1.26.0-007d9c)](go.mod) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[Anleitung](doc/guide.md) · [API](doc/api.md) · [Konfiguration](config.json) · [Compose](doc/compose.yaml) · [Aus Quellcode bauen](go.mod)
+
+**Medienfluss** · RTSP → WebRTC · H.264 / H.265 · G.711 / Opus
+
+Mehrere Zuschauer teilen eine Kameraverbindung. Der Player lässt sich einbetten.
 
 RTSP-Kameras per WebRTC im Browser ansehen. Ein kleines Go-Binary, kein
 ffmpeg, kein GStreamer, kein Transcoding: H.264/H.265 von der Kamera geht
@@ -19,7 +27,7 @@ Ausführliche Dokumentation (Englisch): [Anleitung](doc/guide.md) · [Architektu
 
 ## Schnellstart
 
-Benötigt Go 1.25 oder neuer (die offizielle Toolchain, nicht gccgo).
+Benötigt Go 1.26 oder neuer (die offizielle Toolchain, nicht gccgo).
 
 ```bash
 git clone https://github.com/deepch/RTSPtoWebRTC
@@ -103,7 +111,7 @@ Der Code besteht aus drei Paketen:
   },
   "streams": {
     "garage": {
-      "url": "rtsp://user:password@192.168.1.10:554/Streaming/Channels/101",
+      "url": "rtsp://127.0.0.1:554/Streaming/Channels/101",
       "on_demand": true,
       "disable_audio": false,
       "max_viewers": 0,
@@ -195,3 +203,72 @@ laufen, auch über den einen `webrtc_port`, UDP und TCP.
 
 MIT. Autoren: [deepch](https://github.com/deepch) (Streaming),
 [vdalex25](https://github.com/vdalex25) (Web).
+
+## Lokaler Start · Go 1.26.0+
+
+Verwenden Sie eine eigene Testquelle. Speichern Sie Zugangsdaten außerhalb des Repositorys. Starten Sie jeweils nur einen Server. Ersetzen Sie die Beispieladresse vor der Freigabe durch Ihre eigene Quelle.
+
+```sh
+git clone https://github.com/deepch/RTSPtoWebRTC.git
+cd RTSPtoWebRTC
+go run . -config config.json
+```
+
+### Konfiguration · [config.json](config.json)
+
+```json
+{
+  "server": {
+    "http_port": ":8083",
+    "base_path": "/",
+    "ice_servers": [
+      "stun:stun.l.google.com:19302"
+    ]
+  },
+  "streams": {
+    "H264_AAC": {
+      "on_demand": false,
+      "disable_audio": true,
+      "url": "rtsp://127.0.0.1:8554/demo"
+    }
+  }
+}
+```
+
+[MediaMTX](https://github.com/bluenviron/mediamtx) + FFmpeg · localhost
+
+```sh
+ffmpeg -re -f lavfi -i testsrc2=size=640x360:rate=25 -c:v libx264 -bf 0 -g 25 -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/demo
+```
+
+Öffnen Sie die unten angegebene Seite. Prüfen Sie bei fehlendem Bild das erste Schlüsselbild, die Codec-Unterstützung und die Firewall.
+
+<http://127.0.0.1:8083/stream/player/H264_AAC> · [API](doc/api.md) `GET /stream/codec/H264_AAC`
+
+Verwenden Sie H.264 mit kurzen Schlüsselbildabständen. Prüfen Sie bei WebRTC auch dann ICE, wenn HTTP funktioniert.
+
+### Docker Compose · Linux
+
+Bauen Sie das Image lokal. Das Compose-Beispiel nutzt unter Linux das Hostnetzwerk. Verwenden Sie ein privates Netz.
+
+```sh
+docker compose -f doc/compose.yaml up --build
+```
+
+Im Container verweist die Loopback-Adresse auf den Container selbst. Für eine Quelle auf dem Host tragen Sie eine erreichbare Adresse in eine private Konfigurationskopie ein.
+
+Setzen Sie im Bridge-Modus diese Felder unter server und tragen Sie eine erreichbare Hostadresse in ice_candidates ein. `webrtc_port=8443`.
+
+```sh
+docker build -t rtsptowebrtc:local .
+docker run --rm -p 8083:8083 -p 8443:8443/udp -p 8443:8443/tcp -v "$PWD/config.json:/app/config.json:ro" rtsptowebrtc:local
+```
+
+### Entwicklung
+
+```sh
+go test -short ./...
+python3 .github/check_docs.py
+```
+
+Verwandte Projekte · [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb) · [RTSPtoWHEP](https://github.com/deepch/RTSPtoWHEP) · [vdk](https://github.com/deepch/vdk) · [MIT](LICENSE)

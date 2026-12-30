@@ -86,7 +86,7 @@ Plays any RTSP URL without configuring it. Form fields `url` and `sdp64`
 
 ```bash
 curl -X POST http://127.0.0.1:8083/stream \
-     --data-urlencode "url=rtsp://user:pass@192.168.1.10/stream" \
+     --data-urlencode "url=rtsp://127.0.0.1/stream" \
      --data-urlencode "sdp64=$(base64 < offer.sdp)"
 ```
 

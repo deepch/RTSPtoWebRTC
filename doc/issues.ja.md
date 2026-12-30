@@ -20,12 +20,12 @@
 | [#77], [#109] | TURN の認証情報 | `ice_servers`、`ice_username`、`ice_credential` をサーバーが使い、今はプレーヤーページも使う。以前はプレーヤーに STUN がハードコードされていた | `TestPages`, `TestReceiverEndpoint` |
 | [#73], [#219] | Docker から映像が出ない | マルチステージ Dockerfile、`ice_candidates` でホストの IP を通知、ポート範囲をドキュメント化。`--network host` は従来どおり動作 | `TestReceiverEndpoint`（オプションが muxer に届く） |
 | [#142], [#174] | "No Video" としてストリームが切られる／10〜20 秒で映像が止まる | 何らかのパケットが届いている限りソースは生存とみなす。旧コードは 20 秒間キーフレームが来ないと再接続しており、長い GOP や "H.264+" のカメラを落としていた。viewer のタイムアウトも任意のパケットで判定 | `TestLongGOPKeepsStreamAlive`, `TestSilentSourceReconnects` |
-| [#227], [#234] | `WritePacket WebRTC Codec Not Supported` がログを埋め尽くしピアが落ちる | muxer が送れないトラック（H.265、AAC）のパケットはスキップ。再生可能なトラックがないストリームは明確なメッセージとともに 415 を返す | `TestForwardSkipsUnsupportedTracks`, `TestCodecEndpoint` |
+| [#227], [#234] | `WritePacket WebRTC Codec Not Supported` がログを埋め尽くしピアが落ちる | muxer が送れないトラック（AAC）のパケットはスキップ。再生可能なトラックがないストリームは明確なメッセージとともに 415 を返す | `TestForwardSkipsUnsupportedTracks`, `TestCodecEndpoint` |
 | [#146], [#180] | 負荷時に映像が緑色になる・固まる | 遅れた viewer は壊れた映像をデコードせず、パケットを破棄して次のキーフレームから再開する。他の viewer を遅くすることもなくなった。非常に大きなフレーム（#180、5520×2400）はブラウザのデコーダーには依然として重すぎる場合がある | `TestSlowViewerResyncsOnKeyFrame` |
 | [#182], [#172] | 空の応答で `setRemoteDescription` が失敗する | サーバーはエラーをステータスコードとテキストで返し、プレーヤーはそれを表示して再試行する。`ice_servers` がローカルまたは到達不能な STUN を指していれば、インターネットのない LAN でも動作する | `TestReceiverRejectsBadOffer`, `TestEndToEndWebRTC`（到達不能な STUN） |
 | [#71] | 複数の viewer で固まる | 配信は決してブロックしない：viewer ごとに専用のキューがある。各 WebRTC ピアはそれぞれ自分のコピーを暗号化するので、CPU 使用量は viewer 数に比例して増える | `TestAlwaysOnStreamStartsAndFansOut`, `TestEndToEndWebRTC`（クライアント 2 つ） |
 | [#130], [#87], [#112], [#99] | メモリが増え続ける；接続に至らないピア | ピアが失敗すると viewer を解放し、`POST /stream` で開いたストリームはアイドル時に破棄する。接続に至らないピアは vdk `webrtcv4` マクサーが閉じ（接続タイムアウト）、その viewer を解放する | `TestEphemeralStreamIsRemovedWhenIdle`, `TestForwardStopsOnMuxerError`, `TestForwardStopsWhenPeerLeaves` |
-| [#114], [#176], [#238], [#168], [#192], [#216] | `go run *.go` が失敗する：古い Go、gccgo、`-marm`、`noexec /tmp` | `go run .`/`go build` ひとつで済み、Go 1.25 必須、cgo なし（`CGO_ENABLED=0`）、ビルドしてからバイナリを実行 | CI ビルド |
+| [#114], [#176], [#238], [#168], [#192], [#216] | `go run *.go` が失敗する：古い Go、gccgo、`-marm`、`noexec /tmp` | `go run .`/`go build` ひとつで済み、Go 1.26 必須、cgo なし（`CGO_ENABLED=0`）、ビルドしてからバイナリを実行 | CI ビルド |
 | [#110], [#115], [#223] | Windows、32 ビット Windows | `build.cmd` と CI で `windows/386` と `windows/amd64` をビルド。Windows でのカメラのタイムアウト（#115）はファイアウォールが原因 | CI クロスコンパイル |
 | [#113], [#139], [#229] | 自分のページにストリームを埋め込みたい | HTTP API を README に記載。プレーヤーはコピーして使える 60 行のスクリプト | `TestCodecEndpoint`, `TestReceiverEndpoint` |
 | [#157] | Renovate の設定移行 | `config:recommended`、更新後に `go mod tidy` | — |

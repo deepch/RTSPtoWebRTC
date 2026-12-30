@@ -1,6 +1,14 @@
-[English](README.md) · **简体中文** · [Español](README.es.md) · [Русский](README.ru.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · [Deutsch](README.de.md)
+[English](README.md) · [Русский](README.ru.md) · **简体中文** · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [日本語](README.ja.md)
 
 # RTSPtoWebRTC
+
+[![Go 1.26.0](https://img.shields.io/badge/Go-1.26.0-007d9c)](go.mod) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[指南](doc/guide.md) · [API](doc/api.md) · [配置](config.json) · [Compose](doc/compose.yaml) · [源码构建](go.mod)
+
+**媒体路径** · RTSP → WebRTC · H.264 / H.265 · G.711 / Opus
+
+多个观众共用一个摄像头连接，可将播放器嵌入网页。
 
 通过 WebRTC 在浏览器中观看 RTSP 摄像头。一个小巧的 Go 二进制文件，无需 ffmpeg，
 无需 GStreamer，不做转码：摄像头的 H.264/H.265 原样送到浏览器，延迟低于一秒。
@@ -18,7 +26,7 @@
 
 ## 快速开始
 
-需要 Go 1.25 或更新版本（官方工具链，不是 gccgo）。
+需要 Go 1.26 或更新版本（官方工具链，不是 gccgo）。
 
 ```bash
 git clone https://github.com/deepch/RTSPtoWebRTC
@@ -95,7 +103,7 @@ camera ──RTSP/TCP──▶ stream.Hub ──packets──▶ viewer ──We
   },
   "streams": {
     "garage": {
-      "url": "rtsp://user:password@192.168.1.10:554/Streaming/Channels/101",
+      "url": "rtsp://127.0.0.1:554/Streaming/Channels/101",
       "on_demand": true,
       "disable_audio": false,
       "max_viewers": 0,
@@ -180,3 +188,72 @@ go test -race ./...          # plus the WebRTC end-to-end tests
 
 MIT。作者：[deepch](https://github.com/deepch)（流媒体），
 [vdalex25](https://github.com/vdalex25)（网页）。
+
+## 本地运行 · Go 1.26.0+
+
+请使用自己的测试源。将凭据保存在仓库之外，每次只启动一个服务器。 共享服务前请改用自己的媒体源地址。
+
+```sh
+git clone https://github.com/deepch/RTSPtoWebRTC.git
+cd RTSPtoWebRTC
+go run . -config config.json
+```
+
+### 配置 · [config.json](config.json)
+
+```json
+{
+  "server": {
+    "http_port": ":8083",
+    "base_path": "/",
+    "ice_servers": [
+      "stun:stun.l.google.com:19302"
+    ]
+  },
+  "streams": {
+    "H264_AAC": {
+      "on_demand": false,
+      "disable_audio": true,
+      "url": "rtsp://127.0.0.1:8554/demo"
+    }
+  }
+}
+```
+
+[MediaMTX](https://github.com/bluenviron/mediamtx) + FFmpeg · localhost
+
+```sh
+ffmpeg -re -f lavfi -i testsrc2=size=640x360:rate=25 -c:v libx264 -bf 0 -g 25 -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/demo
+```
+
+打开下方页面。若没有画面，请检查首个关键帧、编解码器支持和防火墙规则。
+
+<http://127.0.0.1:8083/stream/player/H264_AAC> · [API](doc/api.md) `GET /stream/codec/H264_AAC`
+
+使用关键帧间隔较短的 H.264。使用 WebRTC 时，即使 HTTP 正常也要检查 ICE 连接。
+
+### Docker Compose · Linux
+
+在本地构建镜像。Compose 示例使用 Linux 主机网络，请在私有网络中运行。
+
+```sh
+docker compose -f doc/compose.yaml up --build
+```
+
+容器中的回环地址指向容器自身。若媒体源在宿主机，请在私有配置副本中使用可达的地址。
+
+使用桥接网络时，在 server 下设置以下字段，并在 ice_candidates 中填写可达的宿主机地址。 `webrtc_port=8443`.
+
+```sh
+docker build -t rtsptowebrtc:local .
+docker run --rm -p 8083:8083 -p 8443:8443/udp -p 8443:8443/tcp -v "$PWD/config.json:/app/config.json:ro" rtsptowebrtc:local
+```
+
+### 开发
+
+```sh
+go test -short ./...
+python3 .github/check_docs.py
+```
+
+相关项目 · [RTSPtoWeb](https://github.com/deepch/RTSPtoWeb) · [RTSPtoWHEP](https://github.com/deepch/RTSPtoWHEP) · [vdk](https://github.com/deepch/vdk) · [MIT](LICENSE)
